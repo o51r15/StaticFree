@@ -259,10 +259,11 @@ def report_build():
     what, when = str(d.get("what") or "")[:4000], str(d.get("when") or "")[:200]
     playlist, hide = str(d.get("playlist") or "")[:200], bool(d.get("hide"))
     env, out = current_app.config["ENV_CONFIG"], _report_file()
+    client = request.headers.get("User-Agent", "")      # read now: the job runs after the request is over
 
     def run(job):
         job.progress(0, message="Putting the report together")
-        data, summary = report.build(env, what, when, hide, playlist, request.headers.get("User-Agent", ""))
+        data, summary = report.build(env, what, when, hide, playlist, client)
         out.write_bytes(data)
         db.set_setting("report_draft", {"at": time.time(), "what": what, "summary": summary, "bytes": len(data)})
         return {"summary": summary, "bytes": len(data)}

@@ -223,3 +223,24 @@ def test_help_page_for_the_admin(app):
     r = c.get("/help")
     assert r.status_code == 200 and b"Report a problem" in r.data and b"I-" in r.data
     assert c.post("/api/report/send", json={}, headers={"X-CSRF-Token": "t"}).status_code == 400   # nothing built yet
+
+
+def test_build_through_the_page_records_the_browser(app):
+    """The build runs as a background job, after the request is over: what it needs from the request is read first."""
+    import time
+
+    from staticfree.core import jobs
+    _server()
+    db.execute("INSERT INTO accounts(id, username, title, is_admin, allowed) VALUES(7,'o','Owner',1,1)")
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["account_id"], s["csrf"] = 7, "t"
+    r = c.post("/api/report/build", json={"what": "x"}, headers={"X-CSRF-Token": "t", "User-Agent": "TestPhone/1"})
+    job_id = r.get_json()["job"]
+    for _ in range(100):
+        j = jobs.get(job_id)
+        if j and j["status"] in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert j["status"] == "done", j.get("message")
+    assert "Browser: TestPhone/1" in j["result"]["summary"]
