@@ -1,15 +1,18 @@
 """Report a problem: one zip with a plain-words summary first, and what's needed to look into it.
 
-Never in it: Plex tokens, the webhook key, the app's secret key, PINs. Settings are copied by name from a list of
-safe ones; every text then has each secret StaticFree stores removed by value, followed by a sweep for anything
-token-shaped. "Hide titles and file paths" swaps playlist titles and folder/file names for placeholders, keeping
-the structure. Nothing is sent until the admin presses Send; the relay files it under a report ID and opens an
-issue with the summary only.
+Never in it: Plex tokens, the webhook key, the app's secret key, PINs, or the address of anyone's home: every
+text has each secret StaticFree stores removed by value, then a sweep for anything token-shaped, and public IP
+addresses (also inside Plex's plex.direct names) become "public-address". "Hide titles, names and file paths"
+swaps playlist and library titles, people's names and folder/file names for placeholders, keeping the structure.
+Nothing is sent until the admin presses Send; the relay files it under a report ID and, if the admin leaves the
+box ticked, opens a public issue with the summary only.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import platform
@@ -20,14 +23,13 @@ import sys
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .. import APP_NAME, __version__, db
 
 RELAY_URL = "https://report.sickbot.org/v1/report/staticfree"
-SAFE_SETTINGS = ("playlists.sync_minutes", "playlists.folder_minutes", "playlists.progress_minutes",
-                 "playlists.autosort_minutes", "playlists.health_minutes", "playlists.health_users",
-                 "playlists.folder_style", "playlists.health_last")
 ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"     # no 0/O, 1/I: easy to read out
+MAX_USERS = 40                                       # people looked through for a named playlist
 
 _SECRETISH = re.compile(r"(token|secret|password|passwd|api_?key|pin|cookie|session|csrf)", re.I)
 _LONG_B64 = re.compile(r"\b[A-Za-z0-9_\-]{40,}\b")
@@ -35,6 +37,9 @@ _LONG_B64 = re.compile(r"\b[A-Za-z0-9_\-]{40,}\b")
 # fine, and the webhook key is removed by value.
 _KV = re.compile(r'(?i)((?:x-plex-token|api_?key|access_?token|auth_?token|token|password|secret|pin)'
                  r'\\?"?\s*[:=]\s*\\?"?)[^"\\&\s,}]{4,}')
+# Plex's own names: 96-43-215-11.<32 hex: the server>.plex.direct. The dashes are the server's IP address.
+_PLEX_DIRECT = re.compile(r"\b(\d{1,3}(?:-\d{1,3}){3})\.[0-9a-f]{32}\.plex\.direct\b")
+_URL_IP = re.compile(r"(?<=://)(\d{1,3}(?:\.\d{1,3}){3})(?=[:/\s'\"]|$)")
 
 
 class ReportError(Exception):
@@ -52,7 +57,7 @@ def install_id() -> str:
     return iid
 
 
-# --- keeping secrets out ------------------------------------------------------------
+# --- keeping secrets and addresses out ----------------------------------------------
 
 def known_secrets() -> list[str]:
     """Every secret StaticFree holds, by value: the owner's Plex token, the server token, the webhook key, the
@@ -80,12 +85,29 @@ def known_secrets() -> list[str]:
     return sorted((x for x in found if len(x) >= 4), key=len, reverse=True)
 
 
+def address_kind(ip: str) -> str:
+    """'lan', 'public' or '' (not an IP address)."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return ""
+    return "lan" if (a.is_private or a.is_loopback or a.is_link_local) else "public"
+
+
+def mask_addresses(text: str) -> str:
+    """Public IP addresses say where someone lives: plex.direct names become lan-address/public-address.plex.direct
+    (which is what matters for troubleshooting), and public IPs in URLs become public-address."""
+    text = _PLEX_DIRECT.sub(lambda m: f"{address_kind(m.group(1).replace('-', '.')) or 'unknown'}-address.plex.direct",
+                            text)
+    return _URL_IP.sub(lambda m: m.group(0) if address_kind(m.group(1)) != "public" else "public-address", text)
+
+
 def clean(text: str, secret_values: list[str]) -> str:
     for s in secret_values:
         if s in text:
             text = text.replace(s, "***")
     text = _KV.sub(r"\1***", text)
-    return _LONG_B64.sub("***", text)
+    return mask_addresses(_LONG_B64.sub("***", text))
 
 
 def strip(obj):
@@ -98,15 +120,24 @@ def strip(obj):
 
 
 class Hider:
-    """Consistent placeholders for playlist titles and path parts, so the structure survives without the names."""
+    """Consistent placeholders for titles, people's names and path parts, so the structure survives without them."""
 
     # a path runs to the end of the line or a quote: folder names have spaces, so anything after a path on the
     # same line is hidden with it (the safe side)
     _PATH = re.compile(r"[A-Za-z]:\\[^\n\r\"'<>|*?]+|(?<![\w.:/])/(?:[^/\n\r\"'<>|*?]+/)+[^/\n\r\"'<>|*?]*")
     _QUOTED = re.compile(r"(['\"])([^'\"\n]{2,120})\1")
 
-    def __init__(self):
+    _PLAYLIST_FILE = re.compile(r"(?<![\w\\/.-])([^\s\"'\\/<>|*?:]+)\.(m3u8?|pls|xspf|wpl)\b", re.I)
+
+    def __init__(self, people: list[str] | None = None, titles: list[str] | None = None):
         self.names: dict[str, str] = {}
+        # names of the people on the server and the playlist titles StaticFree knows, replaced wherever they appear
+        # (longest first, whole words)
+        self._known = {p: "person" for p in (people or []) if p and len(p) >= 2}
+        self._known.update({t: "title" for t in (titles or []) if t and len(t) >= 3 and t not in self._known})
+        known = sorted(self._known, key=len, reverse=True)
+        self._known_re = (re.compile(r"(?<!\w)(" + "|".join(re.escape(k) for k in known) + r")(?!\w)")
+                          if known else None)
 
     def name(self, s: str, kind: str) -> str:
         if s not in self.names:
@@ -128,6 +159,9 @@ class Hider:
         return sep.join(out)
 
     def text(self, s: str) -> str:
+        if self._known_re:
+            s = self._known_re.sub(lambda m: self.name(m.group(1), self._known[m.group(1)]), s)
+        s = self._PLAYLIST_FILE.sub(lambda m: self.name(m.group(1), "file") + "." + m.group(2), s)
         s = self._PATH.sub(lambda m: self.path(m.group(0)) if len(m.group(0)) > 3 else m.group(0), s)
         return self._QUOTED.sub(lambda m: m.group(1) + self.name(m.group(2), "title") + m.group(1), s)
 
@@ -140,11 +174,13 @@ class Hider:
             return obj
         if key in ("title", "looked_for"):
             return self.name(obj, "title")
-        if "path" in key or key.endswith(("file", "folder")):     # also settings such as playlists.folder
+        if key == "library":
+            return self.name(obj, "library")
+        if key in ("name", "actor", "person"):
+            return self.name(obj, "person")
+        if "path" in key or key.endswith(("file", "folder")):     # also settings such as playlist_folder
             return self.path(obj)
-        if key in ("message", "reason", "spec", "log"):
-            return self.text(obj)
-        return obj
+        return self.text(obj)
 
 
 # --- gathering ----------------------------------------------------------------------
@@ -171,31 +207,114 @@ def _install_kind() -> str:
     return "source"
 
 
+def connection(url: str) -> dict:
+    """How StaticFree reaches the Plex server, without the address: local, public, relay or a host name."""
+    u = urlparse(url or "")
+    host, port = u.hostname or "", u.port or (443 if u.scheme == "https" else 32400)
+    if host.endswith(".plex.direct"):
+        ip = host.split(".", 1)[0].replace("-", ".")
+        via = "plex.direct name"
+    else:
+        ip, via = host, "address"
+    kind = address_kind(ip)
+    if kind == "lan":
+        how = "local address"
+    elif kind == "public":
+        how = "Plex relay" if port == 8443 else "public address"
+    else:
+        how = "host name"
+    return {"how": how, "via": via if kind else "host name", "https": u.scheme == "https", "port": port}
+
+
 def _plex() -> dict:
-    """Is the server answering, which version, and how long it took (no address or token)."""
+    """Is the server answering, which version, how StaticFree reaches it, how long it took (no address or token)."""
     from . import plex
     if not plex.is_configured():
         return {"state": "not set up"}
+    conn = connection(plex.server_config().url)
     try:
         t0 = time.time()
         root = plex.user_server(plex.OWNER).query("/").attrib
         return {"state": "ok", "version": root.get("version"), "platform": root.get("platform"),
-                "answered_in_ms": int((time.time() - t0) * 1000), "secure": plex.server_config().url.startswith("https")}
+                "answered_in_ms": int((time.time() - t0) * 1000), "connection": conn}
     except Exception as e:  # noqa: BLE001
-        return {"state": "not reachable", "detail": f"{type(e).__name__}: {e}"}
+        return {"state": "not reachable", "detail": f"{type(e).__name__}: {e}", "connection": conn}
 
 
-def _playlist_trace(name: str) -> dict:
-    """Everything StaticFree knows about the playlist the admin named: the owner's live copy in Plex, its saved
-    versions (counts, not items), copies, folder links, progress mode, keep sorted and smart rules."""
+def _people() -> list[dict]:
+    """Everyone on the server StaticFree knows of: Home users and friends, and whether they may sign in."""
+    allowed = {str(r["id"]) for r in _q("SELECT id FROM accounts WHERE allowed=1 OR is_admin=1")}
+    try:
+        from . import plex
+        users = plex.list_users()
+    except Exception as e:  # noqa: BLE001
+        return [{"error": f"{type(e).__name__}: {e}"}]
+    return [{"id": u["id"], "name": u.get("title") or "", "kind": u.get("kind"),
+             "protected": bool(u.get("protected")) if u.get("kind") == "home" else None,
+             "may_sign_in": u["id"] == plex.OWNER or u["id"] in allowed} for u in users]
+
+
+def _people_names(people: list[dict]) -> list[str]:
+    names = {p.get("name") for p in people if p.get("name")}
+    for r in _q("SELECT username, title FROM accounts"):
+        names |= {r["username"], r["title"]}
+    return sorted(n for n in names if n)
+
+
+def _known_titles() -> list[str]:
+    """Playlist titles StaticFree has stored, so they're hidden wherever they turn up in messages and the log."""
+    titles: set[str] = set()
+    for table in ("snapshots", "links", "progress"):
+        titles |= {r["title"] for r in _q(f"SELECT DISTINCT title FROM {table} WHERE title IS NOT NULL")}  # noqa: S608
+    return sorted(titles)
+
+
+def _libraries() -> list[dict]:
+    try:
+        from ..tools.playlists.services import plexdata
+        return [{"library": s["title"], "kind": s["kind"]} for s in plexdata.sections("owner")]
+    except Exception as e:  # noqa: BLE001
+        return [{"error": f"{type(e).__name__}: {e}"}]
+
+
+def _settings() -> dict:
+    """The values actually in use, defaults included, so 'not changed' doesn't look like 'missing'."""
+    out: dict = {}
+    try:
+        from ..tools.playlists import TASKS, task_minutes
+        out["job_every_minutes"] = {desc: task_minutes(tid) for tid, (_, _, desc) in TASKS.items()}
+    except Exception as e:  # noqa: BLE001
+        out["job_every_minutes"] = f"couldn't read: {e}"
+    out["playlist_folder"] = db.get_setting("playlists.folder") or "(not set)"
+    out["playlist_folder_paths"] = db.get_setting("playlists.folder_style", "plex") or "plex"
+    out["repair_checks_playlists_of"] = db.get_setting("playlists.health_users", "all") or "all"
+    last = db.get_setting("playlists.health_last")
+    if isinstance(last, str):
+        with contextlib.suppress(ValueError):
+            last = json.loads(last)
+    out["last_repair_check"] = last
+    out["webhook_set_up"] = bool(db.get_setting("hooks.secret"))
+    return out
+
+
+def _playlist_trace(name: str, people: list[dict]) -> dict:
+    """Everything StaticFree knows about the playlist the admin named, in anyone's playlists: the live copies in
+    Plex, saved versions (counts, not items), copies, folder links, progress mode, keep sorted and smart rules."""
     q = f"%{name.strip()}%"
     out: dict = {"looked_for": name}
     live = []
     try:
         from ..tools.playlists.services import plexdata
-        for p in plexdata.list_playlists("owner"):
-            if name.strip().lower() in (p.get("title") or "").lower():
-                live.append({k: p.get(k) for k in ("key", "title", "type", "smart", "count", "duration", "updated")})
+        users = [p for p in people if p.get("id")][:MAX_USERS] or [{"id": "owner", "name": ""}]
+        for u in users:
+            try:
+                for p in plexdata.list_playlists(u["id"]):
+                    if name.strip().lower() in (p.get("title") or "").lower():
+                        live.append({"person": u.get("name") or u["id"], "user": u["id"],
+                                     **{k: p.get(k) for k in ("key", "title", "type", "smart", "count", "duration",
+                                                              "updated")}})
+            except Exception as e:  # noqa: BLE001
+                live.append({"person": u.get("name") or u["id"], "user": u["id"], "error": f"{type(e).__name__}: {e}"})
     except Exception as e:  # noqa: BLE001
         live = [{"error": f"{type(e).__name__}: {e}"}]
     out["in_plex_now"] = live
@@ -220,11 +339,14 @@ def _playlist_trace(name: str) -> dict:
     return out
 
 
-def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[bytes, str]:
-    """(zip bytes, plain summary). env is the app's EnvConfig (for the log folder and data folder)."""
-    hider = Hider() if hide else None
+def build(env, what: str, when: str, hide: bool, playlist: str = "", client: str = "") -> tuple[bytes, str]:
+    """(zip bytes, plain summary). env is the app's EnvConfig (for the log and data folders); client is the
+    browser's User-Agent, for page and phone-layout problems."""
     secret_values = known_secrets()
     plex_state = _plex()
+    people = _people()
+    hider = Hider(_people_names(people), _known_titles()) if hide else None
+    libraries = _libraries()
     db_path = Path(db._db_path) if db._db_path else None
     environment = {
         "staticfree": __version__, "install": _install_kind(), "python": platform.python_version(),
@@ -232,10 +354,12 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[by
         "schema": (db.query_one("PRAGMA user_version") or [None])[0],
         "db_mb": round(db_path.stat().st_size / 1048576, 1) if db_path and db_path.exists() else None,
         "free_gb": round(shutil.disk_usage(str(env.config_dir)).free / 1e9, 1),
+        "browser": (client or "")[:300],
     }
+    copies = {r["status"]: r["n"] for r in _q("SELECT status, COUNT(*) n FROM links GROUP BY status")}
     counts = {
         "people_allowed": _count("SELECT COUNT(*) n FROM accounts WHERE allowed=1 AND is_admin=0"),
-        "copies": {r["status"]: r["n"] for r in _q("SELECT status, COUNT(*) n FROM links GROUP BY status")},
+        "copies": copies,
         "folder_links": {r["status"]: r["n"] for r in _q("SELECT status, COUNT(*) n FROM folder_links GROUP BY status")},
         "progress_mode": _count("SELECT COUNT(*) n FROM progress"),
         "keep_sorted": _count("SELECT COUNT(*) n FROM autosort"),
@@ -245,7 +369,7 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[by
         "repair_baselines": _count("SELECT COUNT(*) n FROM baselines"),
     }
     problems = {
-        "copies": _q("SELECT title, message, last_synced FROM links WHERE status='error' LIMIT 20"),
+        "copies": _q("SELECT title, status, message, last_synced FROM links WHERE status <> 'ok' LIMIT 20"),
         "folder_links": _q("SELECT file, message, last_run FROM folder_links WHERE status='error' LIMIT 20"),
         "progress_mode": _q("SELECT title, message, last_run FROM progress WHERE message IS NOT NULL LIMIT 20"),
         "keep_sorted": _q("SELECT pl_key, message, last_run FROM autosort WHERE message IS NOT NULL LIMIT 20"),
@@ -257,6 +381,9 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[by
     def at(ts) -> str:
         return time.strftime("%b %d %H:%M", time.localtime(float(ts or 0)))
 
+    def some(n: int, one: str, many: str) -> str:
+        return f"{n} {one if n == 1 else many}"
+
     lines = [f"Problem report - {APP_NAME} {__version__} - install {install_id()} - "
              f"{time.strftime('%Y-%m-%d %H:%M %Z')}", "",
              "What went wrong (in the person's words):", (what or "(not filled in)").strip(), "",
@@ -265,15 +392,24 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[by
              "Playlist: " + ((hider.name(playlist.strip(), "title") if hider else playlist.strip())
                              if playlist.strip() else "(not named)"), "",
              "At a glance:"]
+    conn = plex_state.get("connection") or {}
+    via = f" via {conn['how']}" + (" (https)" if conn.get("https") else "") if conn else ""
     if plex_state.get("state") == "ok":
-        lines.append(f"- Plex Media Server: answering, version {plex_state.get('version')} on "
+        lines.append(f"- Plex Media Server: answering{via}, version {plex_state.get('version')} on "
                      f"{plex_state.get('platform')}, {plex_state.get('answered_in_ms')} ms")
     else:
-        lines.append(f"- Plex Media Server: {plex_state.get('state')}"
+        lines.append(f"- Plex Media Server: {plex_state.get('state')}{via}"
                      + (f" ({plex_state['detail']})" if plex_state.get("detail") else ""))
-    lines.append(f"- {counts['people_allowed']} other people allowed; "
-                 f"{sum(counts['copies'].values())} copies kept updated, {counts['progress_mode']} in progress mode, "
-                 f"{counts['keep_sorted']} kept sorted, {sum(counts['folder_links'].values())} folder links")
+    known = [p for p in people if p.get("kind") in ("home", "friend")]
+    lines.append(f"- {some(len(known), 'other person', 'other people')} on the server "
+                 f"({sum(1 for p in known if p.get('kind') == 'home')} Home, "
+                 f"{sum(1 for p in known if p.get('kind') == 'friend')} friends), "
+                 f"{counts['people_allowed']} allowed to sign in; "
+                 f"{some(sum(1 for x in libraries if 'kind' in x), 'library', 'libraries')}")
+    n_copies, bad = sum(copies.values()), sum(n for s, n in copies.items() if s != "ok")
+    lines.append(f"- {some(n_copies, 'copy', 'copies')} kept updated" + (f" ({bad} with a problem)" if bad else "")
+                 + f", {counts['progress_mode']} in progress mode, {counts['keep_sorted']} kept sorted, "
+                 f"{some(sum(counts['folder_links'].values()), 'folder link', 'folder links')}")
     stuck = [(k, len(v)) for k, v in problems.items() if v]
     if stuck:
         lines.append("- Background jobs with a problem: " + ", ".join(f"{k.replace('_', ' ')} ({n})" for k, n in stuck))
@@ -290,7 +426,8 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[by
         lines.append("- No errors or failed jobs in the last 2 days.")
     lines += ["", f"Computer: {environment['os']}, Python {environment['python']}, {environment['install']}, "
                   f"database {environment['db_mb']} MB, {environment['free_gb']} GB free.",
-              "Playlist titles and file paths are " + ("hidden (placeholders)." if hide else "included.")]
+              f"Browser: {environment['browser'] or '(unknown)'}",
+              "Titles, names and file paths are " + ("hidden (placeholders)." if hide else "included.")]
     summary = clean("\n".join(lines), secret_values)
     if hider:
         summary = hider.text(summary)
@@ -300,13 +437,12 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[by
             obj = hider.deep(obj)
         return clean(json.dumps(strip(obj), indent=1, default=str, ensure_ascii=False), secret_values)
 
-    settings = {k: db.get_setting(k) for k in SAFE_SETTINGS}
-    settings["playlists.folder"] = db.get_setting("playlists.folder") or ""
     files: dict[str, str] = {
         "SUMMARY.txt": summary,
         "environment.json": j(environment),
-        "plex.json": j(plex_state),
-        "settings.json": j(settings),
+        "plex.json": j({**plex_state, "libraries": libraries}),
+        "people.json": j(people),
+        "settings.json": j(_settings()),
         "counts.json": j(counts),
         "problems.json": j(problems),
         "jobs.json": j(_q("SELECT id, kind, title, status, progress, total, message, created_at, finished_at "
@@ -314,7 +450,7 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[by
         "activity.json": j(_q("SELECT ts, level, actor, message FROM activity ORDER BY id DESC LIMIT 1000")),
     }
     if playlist.strip():
-        files["playlist_trace.json"] = j(_playlist_trace(playlist))
+        files["playlist_trace.json"] = j(_playlist_trace(playlist, people))
     for p in sorted(Path(env.log_dir).glob("staticfree.log*"))[:3]:
         try:
             data = p.read_bytes()[-3_000_000:].decode("utf-8", "replace")

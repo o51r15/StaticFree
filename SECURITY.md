@@ -43,8 +43,8 @@ on the Help page: the report (shown before sending) goes to
 `report.sickbot.org` and is filed privately with the maintainer under a report
 ID. Its summary is also posted as an issue on this repository, unless the admin
 unticks **Open a public GitHub issue** before sending. Plex tokens, PINs, the
-webhook key and the app's secret key are removed from it by value, and titles
-and file paths can be hidden. **Download instead** keeps it on your computer.
+webhook key and the app's secret key are removed from it by value, public IP
+addresses are replaced, and titles, people's names and file paths can be hidden. **Download instead** keeps it on your computer.
 
 ## The webhook
 

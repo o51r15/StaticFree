@@ -36,7 +36,15 @@ def env(tmp_path, tmp_db):
 @pytest.fixture(autouse=True)
 def no_plex(monkeypatch):
     monkeypatch.setattr(report, "_plex", lambda: {"state": "ok", "version": "1.43.0", "platform": "Linux",
-                                                  "answered_in_ms": 12, "secure": False})
+                                                  "answered_in_ms": 12,
+                                                  "connection": report.connection("http://10.0.0.5:32400")})
+    monkeypatch.setattr("staticfree.core.plex.list_users", lambda force=False: [
+        {"id": "owner", "title": "Owner", "kind": "owner"},
+        {"id": "21", "title": "reginaas1", "kind": "friend", "protected": False},
+        {"id": "22", "title": "Kid Room", "kind": "home", "protected": True}])
+    monkeypatch.setattr("staticfree.tools.playlists.services.plexdata.sections",
+                        lambda user: [{"key": "1", "title": "Music", "kind": "music"},
+                                      {"key": "2", "title": "Grandma Videos", "kind": "movie"}])
 
 
 def _all_text(data: bytes) -> str:
@@ -77,6 +85,73 @@ def test_playlist_trace(env, monkeypatch):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         trace = json.loads(z.read("playlist_trace.json"))
     assert trace["in_plex_now"][0]["key"] == "55" and trace["saved_versions"][0]["items"] == 3
+
+
+def test_no_home_addresses(env):
+    pd = "96-43-215-11.f82f23d3a0774baeabbe5d4da13c42ea.plex.direct"
+    with open(env.log_dir / "staticfree.log", "a", encoding="utf-8") as f:
+        f.write(f"sync link 3 failed: HTTPSConnectionPool(host='{pd}', port=32400)\n"
+                "also https://192-168-1-9.f82f23d3a0774baeabbe5d4da13c42ea.plex.direct:32400/ and http://8.8.4.4:32400/\n"
+                "and the local one http://192.168.1.9:32400/\n")
+    data, summary = report.build(env, "x", "", hide=False)
+    text = _all_text(data) + summary
+    assert "96-43-215-11" not in text and "f82f23d3a0774baeabbe5d4da13c42ea" not in text and "8.8.4.4" not in text
+    assert "public-address.plex.direct" in text and "lan-address.plex.direct" in text
+    assert "http://public-address:32400" in text
+    assert "192.168.1.9:32400" in text                       # LAN addresses say nothing about where someone lives
+
+
+def test_connection_kinds():
+    assert report.connection("http://192.168.1.9:32400")["how"] == "local address"
+    assert report.connection("https://96-43-215-11.abc.plex.direct:32400")["how"] == "public address"
+    assert report.connection("https://96-43-215-11.abc.plex.direct:8443")["how"] == "Plex relay"
+    assert report.connection("https://plex.example.org")["how"] == "host name"
+
+
+def test_people_names_hidden(env):
+    db.execute("INSERT INTO jobs(id, kind, title, status, message, created_at) VALUES('j1','x','Repair','done',"
+               "'Checking reginaas1: Arrowverse',1)")
+    data, summary = report.build(env, "x", "", hide=False)
+    assert "reginaas1" in _all_text(data)                   # kept unless hidden
+    assert "1 Home, 1 friends" in summary and "2 libraries" in summary
+    data, summary = report.build(env, "x", "", hide=True)
+    text = _all_text(data) + summary
+    assert "reginaas1" not in text and "Kid Room" not in text and "Grandma Videos" not in text
+    assert "person-" in text and "library-" in text
+    assert report.Hider().text("A file named Kids Mix.m3u8 is already there") == \
+        "A file named Kids file-1.m3u8 is already there"          # bare playlist file names too
+    db.execute("INSERT INTO snapshots(playlist_key, plex_user, title, reason, created_at, items) VALUES('5','owner',"
+               "'Kids Mix','x',1,'[]')")
+    db.log_activity("Kids Mix had 2 items put back")
+    data, _ = report.build(env, "x", "", hide=True)
+    assert "Kids Mix" not in _all_text(data)                 # titles StaticFree knows, wherever they turn up
+    people = json.loads(zipfile.ZipFile(io.BytesIO(data)).read("people.json"))
+    assert {p["kind"] for p in people} == {"owner", "friend", "home"}
+
+
+def test_settings_show_what_is_in_use(env):
+    data, _ = report.build(env, "x", "", hide=False)
+    s = json.loads(zipfile.ZipFile(io.BytesIO(data)).read("settings.json"))
+    assert s["job_every_minutes"]["Update synced copies of shared playlists"] == 10
+    assert s["playlist_folder_paths"] == "plex" and s["repair_checks_playlists_of"] == "all"
+    assert s["webhook_set_up"] is True
+
+
+def test_copies_with_problems_and_browser(env):
+    for i, st in enumerate(("ok", "error", "error")):
+        db.execute("INSERT INTO links(src_user, src_key, dst_user, dst_key, title, status, message, created_at) "
+                   "VALUES('owner',?,'21',?,'Mix',?,'The original playlist was deleted.',1)", (str(i), str(i + 9), st))
+    _, summary = report.build(env, "x", "", hide=False, client="Mozilla/5.0 (iPhone)")
+    assert "3 copies kept updated (2 with a problem)" in summary
+    assert "Browser: Mozilla/5.0 (iPhone)" in summary and "via local address" in summary
+
+
+def test_trace_looks_in_everyones_playlists(env, monkeypatch):
+    monkeypatch.setattr("staticfree.tools.playlists.services.plexdata.list_playlists",
+                        lambda user: [{"key": "77", "title": "Road Trip Mix"}] if user == "21" else [])
+    data, _ = report.build(env, "x", "", hide=False, playlist="road trip")
+    trace = json.loads(zipfile.ZipFile(io.BytesIO(data)).read("playlist_trace.json"))
+    assert [p["user"] for p in trace["in_plex_now"]] == ["21"]
 
 
 def _server():

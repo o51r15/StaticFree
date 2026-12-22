@@ -262,7 +262,7 @@ def report_build():
 
     def run(job):
         job.progress(0, message="Putting the report together")
-        data, summary = report.build(env, what, when, hide, playlist)
+        data, summary = report.build(env, what, when, hide, playlist, request.headers.get("User-Agent", ""))
         out.write_bytes(data)
         db.set_setting("report_draft", {"at": time.time(), "what": what, "summary": summary, "bytes": len(data)})
         return {"summary": summary, "bytes": len(data)}
