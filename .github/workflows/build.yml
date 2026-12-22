@@ -1,0 +1,110 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: pytest
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # :dev on every branch build; :latest, :MAJOR.MINOR and :MAJOR.MINOR.PATCH
+      # on release tags. metadata-action strips the leading v, so a v1.7.0 tag
+      # publishes :1.7.0 and :v1.7.0 does not exist. The image name is
+      # lowercase because registries require it.
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/staticfree
+          tags: |
+            type=raw,value=dev,enable=${{ !startsWith(github.ref, 'refs/tags/') }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+
+      # QEMU lets the amd64 runner build the arm64 image too (Raspberry Pi,
+      # Apple silicon, ARM NAS boxes). The image is pure Python, so the
+      # emulated pip install is the only slow part.
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # The Windows exe, built by windows\build.bat (which runs the tests on
+  # Windows first). Kept as a build artifact on every run; a v* tag also
+  # attaches it to the release.
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build StaticFree.exe
+        shell: cmd
+        run: windows\build.bat
+      - name: Name it for this build
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { 'dev' }
+          Copy-Item windows/dist/StaticFree.exe "StaticFree-$v-windows.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: staticfree-windows
+          path: StaticFree-*-windows.exe
+          if-no-files-found: error
+
+  # A v* tag also publishes a GitHub Release. The notes come from
+  # .github/release-notes/<tag>.md, with GitHub's generated list of changes
+  # after them. Write that file before pushing the tag.
+  release:
+    needs: [image, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: staticfree-windows
+      - uses: softprops/action-gh-release@v3
+        with:
+          body_path: .github/release-notes/${{ github.ref_name }}.md
+          generate_release_notes: true
+          files: StaticFree-*-windows.exe
+          fail_on_unmatched_files: true

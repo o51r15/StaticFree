@@ -1,0 +1,50 @@
+[project]
+name = "staticfree"
+dynamic = ["version"]
+description = "A playlist manager for Plex Media Server, in the browser on a computer or phone."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "o51r15" }]
+requires-python = ">=3.12"
+dependencies = [
+    "plexapi>=4.18",
+    "flask>=3.1",
+    "waitress>=3.0",
+    "apscheduler>=3.11,<4",
+    "rapidfuzz>=3.14",
+    "requests>=2.32",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9", "ruff>=0.17"]
+windows = ["pyinstaller>=6", "pystray>=0.19", "pillow>=11"]
+
+[project.scripts]
+staticfree = "staticfree.__main__:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "staticfree.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["staticfree*"]
+
+[tool.setuptools.package-data]
+staticfree = ["templates/**/*", "static/**/*", "tools/*/templates/**/*", "tools/*/static/**/*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["plex: integration tests that talk to a real Plex server (SFTEST- playlists only)"]
+addopts = "-m 'not plex'"

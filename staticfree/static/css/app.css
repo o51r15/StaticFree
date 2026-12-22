@@ -1,0 +1,204 @@
+/* StaticFree: design tokens + layout, matched to Plex Web 4.16x (colours, radii and type scale taken
+   from Plex Web's own variables). Dark is the default, like Plex; light follows [data-theme=light]. */
+@font-face { font-family: "Figtree"; src: url("../fonts/Figtree.woff2") format("woff2"); font-weight: 300 900; font-display: swap; }
+:root {
+  /* surfaces: Plex page #1f1f1f, sidebar panel #171717, top bar near-black, modal #1c1c1c */
+  --bg: #1f1f1f; --bg-2: #171717; --bg-3: rgba(255,255,255,.08); --bg-top: #0c0c0c; --bg-modal: #1c1c1c;
+  --control: rgba(255,255,255,.1); --control-hover: rgba(255,255,255,.18);
+  --line: rgba(255,255,255,.1);
+  --text: #fff; --muted: rgba(255,255,255,.8); --faint: rgba(255,255,255,.6);
+  /* Plex gold; text on gold is near-black */
+  --accent: #e5a00d; --accent-2: #f3b125; --accent-text: #e5a00d; --on-accent: #1c1c1c; --accent-soft: rgba(229,160,13,.16);
+  --ok: #4db288; --warn: #e5a00d; --bad: #f93706;
+  --radius: 8px; --radius-sm: 4px; --shadow: 0 8px 28px rgba(0,0,0,.55);
+  --page: linear-gradient(135deg, #2a2a2a 0%, #1f1f1f 35%, #1b1b1b 100%);
+  --font: "Figtree", "Open Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #f2f3f4; --bg-2: #ffffff; --bg-3: rgba(0,0,0,.05); --bg-top: #191919; --bg-modal: #ffffff;
+  --control: rgba(0,0,0,.06); --control-hover: rgba(0,0,0,.11);
+  --line: rgba(0,0,0,.1);
+  --text: #191919; --muted: rgba(0,0,0,.72); --faint: rgba(0,0,0,.52);
+  --accent: #e5a00d; --accent-2: #cc7b19; --accent-text: #a8660a; --on-accent: #1c1c1c; --accent-soft: rgba(229,160,13,.18);
+  --bad: #c72c05; --ok: #2f8f68;
+  --shadow: 0 8px 28px rgba(0,0,0,.14);
+  --page: #f2f3f4;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--page); background-attachment: fixed; color: var(--text); font: 14px/1.43 var(--font);
+  -webkit-font-smoothing: antialiased; }
+a { color: var(--accent-text); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1 { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: -.01em; }
+h2 { font-size: 17px; font-weight: 700; margin: 0 0 8px; }
+.muted { color: var(--muted); } .faint { color: var(--faint); } .mono { font-family: var(--mono); }
+[x-cloak] { display: none !important; }
+::selection { background: var(--accent); color: var(--on-accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+* { scrollbar-width: thin; scrollbar-color: rgba(127,127,127,.45) transparent; }
+
+/* layout: Plex-style top bar across the window, sidebar panel below it on the left */
+.shell { display: grid; grid-template-columns: 240px 1fr; grid-template-rows: auto 1fr; height: 100vh; }
+.appbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; height: 48px; margin: 8px 8px 0; padding: 0 10px 0 14px;
+  background: var(--bg-top); border-radius: var(--radius); color: #fff; }
+.appbar .spacer { flex: 1; }
+.appbar .btn.ghost { color: rgba(255,255,255,.8); }
+.appbar .btn.ghost:hover { background: rgba(255,255,255,.1); color: #fff; }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 17px; letter-spacing: -.01em; color: #fff; text-decoration: none; }
+.brand:hover { text-decoration: none; }
+.brand .logo { width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: #1c1c1c; display: grid; place-items: center; }
+.brand b { color: var(--accent); font-weight: 700; }
+.btn.plex { height: 30px; padding: 0 12px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.plex:hover { background: var(--accent-2); border-color: var(--accent-2); }
+.sidebar { background: var(--bg-2); display: flex; flex-direction: column; margin: 8px 0 8px 8px; border-radius: var(--radius); min-height: 0; }
+.nav { padding: 10px 0; display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.nav a { position: relative; display: flex; align-items: center; gap: 14px; padding: 9px 18px; color: var(--muted); font-size: 15px; }
+.nav a svg { color: var(--muted); stroke-width: 1.6; flex: none; }
+.brand .logo svg { stroke-width: 2.4; }
+.nav a:hover { color: var(--text); text-decoration: none; background: var(--bg-3); }
+.nav a:hover svg { color: var(--text); }
+.nav a.active, .nav a.active svg { color: var(--accent-text); }
+.nav a.active::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; background: var(--accent); border-radius: 0 2px 2px 0; }
+.nav .sep { height: 1px; background: var(--line); margin: 8px 18px; }
+.sidebar-foot { padding: 12px 14px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--control); object-fit: cover; flex: none; }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 18px 28px 10px; }
+.topbar .spacer { flex: 1; }
+.content { padding: 12px 28px 24px; overflow: auto; flex: 1; min-height: 0; align-content: start; }
+.mono { overflow-wrap: anywhere; }
+.content.fill { display: flex; flex-direction: column; overflow: hidden; }
+/* grid/flex children default to their content's width and then can't shrink; let them, so narrow screens don't overflow */
+.content > *, .card > *, .row > .grow { min-width: 0; }
+.row > .grow { overflow-wrap: break-word; }
+
+/* controls: Plex buttons are flat translucent fills; primary is gold with dark text */
+.btn { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-radius: var(--radius-sm);
+  border: 1px solid transparent; background: var(--control); color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+  white-space: nowrap; transition: background .12s, color .12s; }
+.btn:hover { background: var(--control-hover); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { background: var(--accent-2); }
+.btn.danger { color: var(--bad); }
+.btn.ghost { background: transparent; }
+.btn.ghost:hover { background: var(--bg-3); }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 13px; }
+.btn.lg { height: 44px; padding: 0 22px; font-size: 15px; }
+.input, select.input, textarea.input { height: 34px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid transparent;
+  background: var(--control); color: var(--text); font: inherit; min-width: 0; }
+select.input option { background: var(--bg-modal); color: var(--text); }
+textarea.input { height: auto; padding: 8px 10px; }
+.input::placeholder { color: var(--faint); }
+.input:hover { background: var(--control-hover); }
+.input:focus { outline: none; border-color: var(--accent); background: var(--control); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+.search { position: relative; }
+.search .input { padding-left: 34px; width: 100%; border-radius: 999px; }
+.search svg { position: absolute; left: 11px; top: 9px; color: var(--faint); }
+label.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+label.field > span { color: var(--muted); font-size: 13px; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.grow { flex: 1; }
+
+/* cards / panels */
+.card { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+[data-theme="light"] .card { background: var(--bg-2); }
+.center-card { max-width: 460px; margin: 10vh auto; text-align: center; }
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+  background: var(--control); color: var(--muted); }
+.pill.accent { background: var(--accent-soft); color: var(--accent-text); }
+.pill.warn { color: var(--warn); } .pill.bad { color: var(--bad); } .pill.ok { color: var(--ok); }
+
+/* toast */
+.toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 1000; }
+.toast { background: #282a2d; color: #fff; border-left: 3px solid var(--accent); border-radius: var(--radius-sm);
+  padding: 10px 14px; box-shadow: var(--shadow); max-width: 380px; display: flex; gap: 10px; align-items: center; }
+.toast.error { border-left-color: var(--bad); } .toast.ok { border-left-color: var(--ok); }
+
+/* modal: Plex dims the page to 80% black */
+.modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.8); display: grid; place-items: center; z-index: 900; }
+.modal { background: var(--bg-modal); border-radius: var(--radius); box-shadow: var(--shadow);
+  width: min(560px, 94vw); max-height: 88vh; display: flex; flex-direction: column; }
+.modal.wide { width: min(980px, 96vw); }
+.modal header { padding: 18px 22px 12px; display: flex; align-items: center; }
+.modal header h2 { font-size: 19px; }
+.modal .body { padding: 8px 22px 18px; overflow: auto; }
+.modal footer { padding: 14px 22px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+
+/* progress */
+.progress { height: 4px; background: var(--control); border-radius: 999px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--accent); transition: width .2s; }
+.spinner { width: 16px; height: 16px; border: 2px solid var(--control); border-top-color: var(--accent); border-radius: 50%;
+  animation: spin .8s linear infinite; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.empty { text-align: center; color: var(--muted); padding: 50px 20px; }
+
+.tabbar { display: none; }
+@media (max-width: 1000px) and (min-width: 761px) {
+  .shell { grid-template-columns: 200px 1fr; }
+  .nav a { padding: 9px 14px; gap: 10px; }
+}
+
+/* ---- phone: compact top bar, bottom tab bar (like the Plex app), one column ---- */
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  .shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; height: 100dvh; }
+  .sidebar { display: none; }
+  .appbar { margin: 0; border-radius: 0; height: 52px; padding: 0 6px 0 12px; gap: 4px;
+    padding-top: env(safe-area-inset-top); height: calc(52px + env(safe-area-inset-top)); }
+  .appbar .who, .lbl { display: none; }
+  .appbar .btn.plex { width: 34px; padding: 0; justify-content: center; }
+  .brand { font-size: 16px; }
+  .tabbar { display: flex; justify-content: space-around; background: var(--bg-top); border-top: 1px solid rgba(255,255,255,.08);
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .tabbar:has(> a:only-child) { display: none; }
+  .tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 0 3px;
+    color: rgba(255,255,255,.62); font-size: 11px; font-weight: 600; text-decoration: none; border-radius: var(--radius-sm); }
+  .tabbar a svg { stroke-width: 1.7; }
+  .tabbar a.active { color: var(--accent); }
+  .main { min-height: 0; }
+  .topbar { padding: 12px 14px 6px; gap: 6px; flex-wrap: wrap; }
+  .topbar h1 { font-size: 20px; }
+  .topbar .who-select { order: 10; flex: 1 1 100%; }
+  .topbar:has(.pl-heading) { flex-wrap: nowrap; }
+  .topbar .pl-heading { flex: 1 1 auto; min-width: 0; }
+  .topbar .pl-heading + .spacer, .topbar:has(.pl-heading) .spacer { display: none; }
+  .content { padding: 10px 14px 18px; }
+  .card { padding: 14px; }
+  .btn { height: 38px; }
+  .btn.sm { height: 34px; padding: 0 11px; }
+  .input, select.input { height: 40px; font-size: 16px; }   /* 16px stops iOS zooming into fields */
+  textarea.input { font-size: 15px; }
+  .row { gap: 8px; }
+  .menu { max-width: calc(100vw - 24px); }
+  /* pop-ups become bottom sheets */
+  .modal-back { place-items: end stretch; }
+  .modal, .modal.wide { width: 100vw; max-height: 92dvh; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  .modal header { padding: 16px 16px 8px; }
+  .modal .body { padding: 6px 16px 14px; }
+  .modal footer { padding: 12px 16px; flex-wrap: wrap; }
+  .modal footer .btn { flex: 1; justify-content: center; }
+  .toasts { left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .toast { max-width: none; }
+  .center-card { margin: 6vh 14px; }
+  .hide-phone { display: none !important; }
+}
+@media (min-width: 761px) { .show-phone { display: none !important; } }
+
+/* sign-in pages (no shell): same top bar look, centred panel */
+.bare-top { display: flex; align-items: center; height: 48px; margin: 8px; padding: 0 14px; background: var(--bg-top); border-radius: var(--radius); }
+
+/* Plex Home profile picker on the sign-in page */
+.profile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 8px; min-width: 92px;
+  background: none; border: 0; border-radius: var(--radius); color: var(--muted); font: inherit;
+  font-size: 13px; cursor: pointer; }
+.profile:hover, .profile.on { color: var(--text); }
+.profile-pic { position: relative; width: 64px; height: 64px; border-radius: 50%; overflow: hidden; background: var(--control);
+  display: grid; place-items: center; font-size: 22px; font-weight: 700; color: var(--text); box-shadow: 0 0 0 2px transparent; transition: box-shadow .12s; }
+.profile:hover .profile-pic, .profile.on .profile-pic { box-shadow: 0 0 0 3px var(--accent); }
+.profile-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

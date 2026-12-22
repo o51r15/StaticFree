@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Sign in · {{ app_name }}{% endblock %}
+{% block bare %}
+<div class="center-card card" x-data="login()" x-init="init()" x-cloak>
+  <div class="brand" style="justify-content:center;padding:6px 0 4px"><div class="logo">{{ icon("playlist", 16) }}</div>{{ app_name }}</div>
+  {% if first_run %}
+  <p class="muted">Welcome. Sign in with the Plex account that owns your server. That account becomes the admin.</p>
+  {% else %}
+  <p class="muted">Sign in with your Plex account to continue.</p>
+  {% endif %}
+
+  <button class="btn primary lg" style="width:100%;justify-content:center;margin:12px 0" @click="start" :disabled="busy">
+    <span x-show="busy" class="spinner"></span>
+    <span x-text="busy ? 'Waiting for Plex…' : 'Sign in with Plex'"></span>
+  </button>
+  <p class="faint" x-show="busy" style="font-size:13px">A Plex window opened. Approve the sign-in there and this page continues on its own.
+    <a href="#" @click.prevent="openWin()">Open it again</a></p>
+  <p style="color:var(--bad)" x-show="err" x-text="err"></p>
+
+  <template x-if="profiles.length">
+    <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+      <p class="muted" style="margin:0 0 10px;font-size:14px">Or pick your Plex Home profile</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center">
+        <template x-for="p in profiles" :key="p.id">
+          <button type="button" class="profile" :class="{on: pick && pick.id===p.id}" @click="choose(p)" :disabled="busy">
+            <span class="profile-pic">
+              <img x-show="p.thumb" :src="p.thumb" alt="" onerror="this.style.display='none'">
+              <span x-text="(p.title || '?').charAt(0).toUpperCase()"></span>
+            </span>
+            <span x-text="p.title"></span>
+          </button>
+        </template>
+      </div>
+      <form x-show="pick && pick.protected" @submit.prevent="profileLogin()" class="row" style="margin-top:12px;justify-content:center">
+        <input class="input" x-ref="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]*" autocomplete="off"
+               x-model="pin" :placeholder="pick ? pick.title + '’s PIN' : 'PIN'" style="width:150px;text-align:center;letter-spacing:6px">
+        <button class="btn primary" :disabled="pin.length < 4">Sign in</button>
+      </form>
+    </div>
+  </template>
+
+  <details style="text-align:left;margin-top:18px">
+    <summary class="faint" style="cursor:pointer;font-size:13px">Sign in with a Plex token instead</summary>
+    <form @submit.prevent="manual" style="margin-top:10px" class="row">
+      <input class="input grow" type="password" x-model="token" placeholder="Plex token" autocomplete="off">
+      <button class="btn">Sign in</button>
+    </form>
+  </details>
+</div>
+<script>
+function login() {
+  return {
+    busy: false, err: "", url: "", token: "", win: null, next: {{ next|tojson }}, profiles: [], pick: null, pin: "",
+    async init() { try { this.profiles = (await PM.get("/auth/home")).profiles; } catch {} },
+    choose(p) {
+      this.err = ""; this.pick = p; this.pin = "";
+      if (!p.protected) return this.profileLogin();
+      this.$nextTick(() => this.$refs.pin && this.$refs.pin.focus());
+    },
+    async profileLogin() {
+      this.err = "";
+      try {
+        const r = await PM.post("/auth/home", { id: this.pick.id, pin: this.pin, next: this.next });
+        location.href = r.next;
+      } catch (e) { this.err = e.message; this.pin = ""; }
+    },
+    openWin() { this.win = window.open(this.url, "plexauth", "width=600,height=720"); },
+    async start() {
+      this.err = ""; this.busy = true;
+      try {
+        const pin = await PM.post("/auth/pin");
+        this.url = pin.url; this.openWin();
+        const started = Date.now();
+        while (Date.now() - started < 10 * 60 * 1000) {
+          await new Promise(r => setTimeout(r, 1500));
+          const r = await PM.get(`/auth/pin/${pin.id}?next=${encodeURIComponent(this.next)}`);
+          if (r.ok) { try { this.win?.close(); } catch {} location.href = r.next; return; }
+        }
+        throw new Error("Sign-in timed out. Try again.");
+      } catch (e) { this.err = e.message; this.busy = false; }
+    },
+    async manual() {
+      this.err = "";
+      const fd = new FormData(); fd.append("token", this.token); fd.append("next", this.next);
+      try { const r = await PM.api("POST", "/auth/manual", fd); location.href = r.next; }
+      catch (e) { this.err = e.message; }
+    },
+  };
+}
+</script>
+{% endblock %}

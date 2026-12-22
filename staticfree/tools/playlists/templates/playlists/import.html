@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block title %}Import · {{ app_name }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('playlists.static', filename='playlists.css') }}?v={{ version }}">{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('playlists.static', filename='common.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('playlists.static', filename='import.js') }}?v={{ version }}"></script>
+{% endblock %}
+{% block main %}
+<div x-data='importPage({{ user|tojson }}, {{ is_admin|tojson }})' x-init="init()" x-cloak style="display:contents">
+<div class="topbar">
+  <a class="btn ghost sm" :href="`/playlists/?user=${encodeURIComponent(user)}`">{{ icon("back", 16) }}</a>
+  <h1>Import playlists</h1>
+  <div class="spacer"></div>
+  <button class="btn" x-show="step==='review'" @click="step='source'; sources=[]">Start over</button>
+</div>
+
+<!-- step 1: choose what to import -->
+<div class="content" x-show="step==='source'">
+  <div style="max-width:820px;display:grid;gap:16px">
+    <div class="chips">
+      <button class="chip" :class="{on: tab==='files'}" @click="tab='files'">Playlist files (m3u, csv, iTunes xml, json)</button>
+      <button class="chip" :class="{on: tab==='text'}" @click="tab='text'">Paste a list</button>
+      <button class="chip" :class="{on: tab==='server'}" @click="tab='server'; loadServers()" x-show="isAdmin">From another Plex server</button>
+    </div>
+
+    <section class="card" x-show="tab==='files'">
+      <div class="drop" :class="{over: dragOver}" @dragover.prevent="dragOver=true" @dragleave="dragOver=false"
+           @drop.prevent="dragOver=false; addFiles($event.dataTransfer.files)" @click="$refs.file.click()">
+        {{ icon("upload", 28) }}
+        <div><b>Drop playlist files here</b> or click to choose</div>
+        <div class="faint" style="font-size:13px">m3u / m3u8 from MediaMonkey, MusicBee, foobar2000, Winamp… · iTunes / Apple Music library or playlist (.xml) ·
+          Spotify / YouTube CSV exports (Exportify, TuneMyMusic, Soundiiz) · StaticFree JSON backups</div>
+        <input type="file" x-ref="file" multiple accept=".m3u,.m3u8,.csv,.tsv,.txt,.json,.xml" style="display:none" @change="addFiles($event.target.files); $event.target.value=''">
+      </div>
+      <template x-for="(f, i) in files" :key="i">
+        <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
+          <span class="grow" x-text="f.name"></span><span class="faint" x-text="Math.ceil(f.size/1024) + ' KB'"></span>
+          <button class="btn sm ghost" @click="files.splice(i,1)">{{ icon("x", 14) }}</button>
+        </div>
+      </template>
+    </section>
+
+    <section class="card" x-show="tab==='text'">
+      <label class="field"><span>Name for the playlist</span><input class="input" x-model="textTitle" placeholder="Star Trek in story order"></label>
+      <label class="field"><span>One item per line</span>
+        <textarea class="input mono" rows="12" x-model="text" placeholder="Star Trek: Enterprise S01E01&#10;DS9 5 8&#10;Star Trek: First Contact (1996)&#10;tt0092455&#10;Artist,Title CSV works too"></textarea></label>
+      <p class="faint" style="font-size:13px;margin:0">Understands <span class="mono">Show S05E08</span>, <span class="mono">Show 5x08</span>, <span class="mono">Show 5 8</span>,
+        <span class="mono">Movie (2008)</span>, IMDb ids like <span class="mono">tt0371746</span>, <span class="mono">tmdb:1726</span>, or a CSV with a header row.</p>
+    </section>
+
+    <section class="card" x-show="tab==='server'">
+      <p class="muted" style="margin-top:0" x-show="!servers.length && !loadingServers">No other servers were found on your Plex account.</p>
+      <p class="muted" x-show="loadingServers"><span class="spinner"></span> Looking up your servers…</p>
+      <select class="input" x-model="remoteServer" @change="loadRemote()" x-show="servers.length" style="margin-bottom:10px">
+        <option value="">Choose a server…</option>
+        <template x-for="s in servers" :key="s.machine_id"><option :value="s.machine_id" x-text="s.name"></option></template>
+      </select>
+      <template x-for="p in remotePlaylists" :key="p.key">
+        <label class="row" style="padding:6px 0;border-bottom:1px solid var(--line);cursor:pointer">
+          <input type="radio" name="rp" :value="p.key" x-model="remotePlaylist">
+          <span class="grow" x-text="p.title"></span><span class="faint" x-text="p.count + ' items'"></span>
+        </label>
+      </template>
+    </section>
+
+    <div class="row">
+      <label class="row faint" style="font-size:13px">Library:
+        <select class="input" x-model="kind"><option value="">Work it out</option><option value="music">Music</option><option value="video">Movies &amp; TV</option></select></label>
+      <div class="spacer grow"></div>
+      <button class="btn primary lg" :disabled="busy || !ready()" @click="match()">
+        <span class="spinner" x-show="busy"></span><span x-text="busy ? progressText : 'Find these in my library'"></span></button>
+    </div>
+    <div class="progress" x-show="busy"><div :style="`width:${progress}%`"></div></div>
+  </div>
+</div>
+
+<!-- step 2: review -->
+<div class="content fill" x-show="step==='review'" style="padding:0">
+  <div class="imp">
+    <aside class="imp-list" x-show="sources.length > 1">
+      <template x-for="(s, i) in sources" :key="i">
+        <div class="lib-row" :class="{sel: cur===i}" @click="cur=i; filter='all'">
+          <div class="grow" style="min-width:0"><div class="t" x-text="s.name"></div>
+            <div class="s" x-text="`${s.counts.matched} found · ${s.counts.review} to check · ${s.counts.missing} missing`"></div></div>
+          <span class="pill ok" x-show="s.created">done</span>
+        </div>
+      </template>
+      <div style="padding:12px"><button class="btn primary" style="width:100%;justify-content:center" :disabled="busy" @click="createAll()">Create all as new playlists</button></div>
+    </aside>
+
+    <template x-if="src()">
+    <section class="imp-main">
+      <div class="ed-bar">
+        <b x-text="src()?.name"></b>
+        <span class="pill ok" x-text="countOf('matched') + ' found'"></span>
+        <span class="pill warn" x-text="countOf('review') + ' to check'"></span>
+        <span class="pill bad" x-text="countOf('missing') + ' not found'"></span>
+        <div class="spacer grow"></div>
+        <div class="chips">
+          <template x-for="f in [['all','All'],['review','To check'],['missing','Not found'],['matched','Found']]">
+            <button class="chip" :class="{on: filter===f[0]}" @click="filter=f[0]" x-text="f[1]"></button>
+          </template>
+        </div>
+      </div>
+
+      <template x-if="src()?.unresolved_shows?.length">
+        <div class="notice warn" style="flex-wrap:wrap">
+          <span>Which show do these names mean?</span>
+          <template x-for="u in src().unresolved_shows" :key="u.name">
+            <label class="row" style="gap:6px"><b x-text="u.name"></b>
+              <select class="input" x-model="alias[u.name]" style="max-width:240px">
+                <option value="">Choose…</option>
+                <template x-for="s in shows" :key="s.id"><option :value="s.id" x-text="s.title"></option></template>
+              </select></label>
+          </template>
+          <button class="btn sm primary" @click="match(true)" :disabled="busy">Match again</button>
+        </div>
+      </template>
+
+      <div class="imp-rows">
+        <template x-for="(r, i) in visibleRows()" :key="r.line + ':' + i">
+          <div class="imp-row" :class="r.status">
+            <div class="raw mono" x-text="r.raw" :title="r.raw"></div>
+            <div class="arrow">→</div>
+            <div class="hit">
+              <template x-if="r.item">
+                <div class="row" style="gap:10px;flex-wrap:nowrap">
+                  <img :src="r.item.thumb ? PL.thumbUrl(user, r.item.thumb, 56) : ''" x-show="r.item.thumb" class="cell-thumb" alt="">
+                  <div style="min-width:0"><div class="t" x-text="r.item.title"></div><div class="s faint" x-text="sub(r.item)"></div></div>
+                </div>
+              </template>
+              <span class="faint" x-show="!r.item">Not found</span>
+            </div>
+            <div class="st">
+              <span class="pill" :class="{ok: r.status==='matched', warn: r.status==='review', bad: r.status==='missing'}"
+                    x-text="r.status==='matched' ? (r.method==='manual' ? 'chosen' : 'found') : r.status==='review' ? 'check (' + r.score + '%)' : 'missing'"></span>
+            </div>
+            <div class="act">
+              <button class="btn sm" x-show="r.status==='review'" @click="r.status='matched'">OK</button>
+              <button class="btn sm" @click="openFix(r)">Change</button>
+              <button class="btn sm ghost" x-show="r.status!=='missing'" @click="r.status='missing'; r.item=null; r.key=null" title="Leave out">{{ icon("x", 14) }}</button>
+            </div>
+          </div>
+        </template>
+        <div class="empty" x-show="!visibleRows().length">Nothing here.</div>
+      </div>
+
+      <div class="imp-foot">
+        <span class="faint" x-text="keysFor(src()).length + ' items will be imported'"></span>
+        <label class="row" style="gap:6px"><input type="checkbox" x-model="includeReview"> include "to check" items</label>
+        <div class="spacer grow"></div>
+        <select class="input" x-model="target">
+          <option value="new">Create a new playlist</option>
+          <option value="append">Add to an existing playlist</option>
+          <option value="replace">Replace an existing playlist</option>
+        </select>
+        <input class="input" x-show="target==='new'" x-model="src().title" placeholder="Name" style="width:240px">
+        <select class="input" x-show="target!=='new'" x-model="existing" style="width:240px">
+          <option value="">Choose a playlist…</option>
+          <template x-for="p in playlists.filter(p => !p.smart)" :key="p.key"><option :value="p.key" x-text="p.title"></option></template>
+        </select>
+        <button class="btn primary" :disabled="busy || !keysFor(src()).length || (target!=='new' && !existing)" @click="commit()">
+          <span class="spinner" x-show="busy"></span> Import</button>
+      </div>
+    </section>
+    </template>
+  </div>
+</div>
+
+<!-- fix one row -->
+<div class="modal-back" x-show="fix" x-transition.opacity @keydown.escape.window="fix=null">
+  <div class="modal wide" @click.outside="fix=null">
+    <header><h2 style="margin:0">Pick the right item</h2></header>
+    <div class="body" x-show="fix">
+      <p class="mono faint" style="margin-top:0" x-text="fix?.raw"></p>
+      <div class="muted" style="font-size:13px" x-show="fix?.candidates?.length">Closest matches</div>
+      <template x-for="c in (fix?.candidates || [])" :key="c.key">
+        <div class="lib-row" @click="choose(c)"><img :src="c.thumb ? PL.thumbUrl(user, c.thumb, 72) : ''" alt="">
+          <div class="grow"><div class="t" x-text="c.title"></div><div class="s" x-text="sub(c)"></div></div>
+          <span class="faint" x-text="c.score + '%'"></span></div>
+      </template>
+      <div class="search" style="margin-top:12px">{{ icon("search", 16) }}<input class="input" x-model="fixQ" @input.debounce.350ms="fixSearch()" placeholder="Search your library"></div>
+      <template x-for="c in fixResults" :key="c.key">
+        <div class="lib-row" @click="c.leaf ? choose(c) : fixOpen(c)"><img :src="c.thumb ? PL.thumbUrl(user, c.thumb, 72) : ''" alt="">
+          <div class="grow"><div class="t" x-text="c.title"></div><div class="s" x-text="c.sub || c.type"></div></div>
+          <span class="faint" x-text="c.leaf ? 'pick' : 'open ›'"></span></div>
+      </template>
+    </div>
+    <footer><button class="btn" @click="fix=null">Cancel</button></footer>
+  </div>
+</div>
+</div>
+{% endblock %}

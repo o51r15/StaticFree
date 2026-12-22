@@ -1,0 +1,384 @@
+{% extends "base.html" %}
+{% block title %}Playlists · {{ app_name }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('playlists.static', filename='playlists.css') }}?v={{ version }}">{% endblock %}
+{% block scripts %}<script src="{{ url_for('playlists.static', filename='common.js') }}?v={{ version }}"></script>{% endblock %}
+{% block main %}
+<div x-data="libraryPage({{ is_admin|tojson }})" x-init="init()" x-cloak style="display:contents">
+<div class="topbar">
+  <h1>Playlists</h1>
+  <template x-if="isAdmin">
+    <select class="input who-select" x-model="user" @change="changeUser()" title="Everyone on your server has their own playlists. Pick whose to work on.">
+      <template x-for="u in users" :key="u.id">
+        <option :value="u.id" x-text="u.id==='owner' ? 'Mine' : u.title + '’s'" :selected="u.id===user"></option>
+      </template>
+    </select>
+  </template>
+  <div class="spacer"></div>
+  <button class="btn ghost hide-phone" @click="load(true)" title="Reload">{{ icon("refresh", 16) }}</button>
+  <a class="btn ghost" :href="`/playlists/import?user=${encodeURIComponent(user)}`">{{ icon("upload", 16) }}<span class="lbl">Import</span></a>
+  <button class="btn" :class="{on: selecting}" @click="selecting = !selecting; picked = []" title="Select playlists">{{ icon("check", 16) }}<span class="lbl">Select</span></button>
+  <div class="menu-wrap" @click.outside="moreMenu=false">
+    <button class="btn ghost" @click="moreMenu=!moreMenu" title="More">{{ icon("more", 16) }}</button>
+    <div class="menu" x-show="moreMenu" x-transition.opacity>
+      <button @click="moreMenu=false; modal='backup'">{{ icon("download", 15) }} Back up playlists (zip)</button>
+      <button @click="moreMenu=false; openDeleted()">{{ icon("trash", 15) }} Recently deleted</button>
+      <a x-show="isAdmin" href="/playlists/automation">{{ icon("refresh", 15) }} Automation (folder sync, repair…)</a>
+    </div>
+  </div>
+  <div class="menu-wrap" @click.outside="newMenu=false">
+    <button class="btn primary" @click="newMenu=!newMenu">{{ icon("plus", 16) }} New</button>
+    <div class="menu" x-show="newMenu" x-transition.opacity>
+      <button @click="newMenu=false; modal='new'; newTitle=''">{{ icon("playlist", 15) }} Empty playlist</button>
+      <a :href="`/playlists/smart?user=${encodeURIComponent(user)}`">{{ icon("smart", 15) }} Smart playlist (from rules)</a>
+      <button @click="newMenu=false; openMix()">{{ icon("video", 15) }} Mix TV shows (channel style)</button>
+    </div>
+  </div>
+</div>
+
+<div class="savebar" x-show="selecting" x-transition style="padding:10px 22px">
+  <span x-text="picked.length ? picked.length + ' selected' : 'Click playlists to select them'"></span>
+  <div class="spacer grow"></div>
+  <button class="btn sm" @click="picked = shown().map(p => p.key)">Select all shown</button>
+  <select class="input" style="width:auto" :disabled="!picked.length" @change="assignFolder($event.target.value); $event.target.value='-'">
+    <option value="-">Put in folder…</option>
+    <template x-for="f in folders" :key="f.id"><option :value="f.id" x-text="f.name"></option></template>
+    <option value="new">New folder…</option>
+    <option value="">Not in a folder</option>
+  </select>
+  <button class="btn sm" :disabled="picked.length < 2" @click="openMerge()">Merge into a new playlist</button>
+  <button class="btn sm danger" :disabled="!picked.length" @click="bulkDelete()">{{ icon("trash", 14) }} Delete</button>
+  <button class="btn sm ghost" @click="selecting=false; picked=[]">Done</button>
+</div>
+
+<div class="modal-back" x-show="modal==='backup'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null">
+    <header><h2 style="margin:0">Back up playlists</h2></header>
+    <div class="body">
+      <p class="muted" style="margin-top:0">Downloads a zip with every playlist as a StaticFree file (re-importable) and an m3u8 file.</p>
+      <p class="faint" style="font-size:13px" x-show="busy"><span class="spinner"></span> Making the backup…</p>
+    </div>
+    <footer>
+      <button class="btn" @click="modal=null">Cancel</button>
+      <button class="btn" x-show="isAdmin" :disabled="busy" @click="backup(true)">Everyone's playlists</button>
+      <button class="btn primary" :disabled="busy" @click="backup(false)" x-text="isAdmin ? 'Just these playlists' : 'Back up'"></button>
+    </footer>
+  </div>
+</div>
+
+<div class="modal-back" x-show="modal==='merge'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null">
+    <header><h2 style="margin:0">Merge playlists</h2></header>
+    <div class="body">
+      <p class="muted" style="margin-top:0">Creates a new playlist with everything from the <span x-text="picked.length"></span> selected playlists, in the order shown below. The originals stay as they are.</p>
+      <ol style="margin:0 0 12px;padding-left:20px"><template x-for="k in picked" :key="k"><li x-text="titleOf(k)"></li></template></ol>
+      <label class="field"><span>Name</span><input class="input" x-model="mergeTitle"></label>
+      <label class="row"><input type="checkbox" x-model="mergeDedupe"> Also drop likely duplicates (same song from different files)</label>
+    </div>
+    <footer><button class="btn" @click="modal=null">Cancel</button><button class="btn primary" :disabled="busy || !mergeTitle.trim()" @click="doMerge()">Merge</button></footer>
+  </div>
+</div>
+
+<div class="modal-back" x-show="modal==='mix'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal wide" @click.outside="modal=null">
+    <header><h2 style="margin:0">Mix TV shows</h2></header>
+    <div class="body">
+      <p class="muted" style="margin-top:0">Plays a few episodes of each show in turn, like a TV channel. Every show keeps its own episode order.</p>
+      <div class="row" style="align-items:flex-start;gap:16px">
+        <div class="grow" style="min-width:280px">
+          <div class="search">{{ icon("search", 16) }}<input class="input" x-model="mixQ" @input.debounce.350ms="mixSearch()" placeholder="Find a show"></div>
+          <div style="max-height:280px;overflow:auto;margin-top:8px">
+            <template x-for="s in mixResults" :key="s.key">
+              <div class="lib-row" @click="mixAdd(s)"><img :src="s.thumb ? thumbUrl(s.thumb, 72) : ''" alt="">
+                <div class="grow"><div class="t" x-text="s.title"></div><div class="s" x-text="s.count ? s.count + ' episodes' : ''"></div></div>
+                <span class="faint">{{ icon("plus", 14) }}</span></div>
+            </template>
+          </div>
+        </div>
+        <div style="width:300px">
+          <div class="muted" style="font-size:13px;margin-bottom:6px">Shows in the mix</div>
+          <template x-for="s in mixShows" :key="s.key">
+            <div class="row" style="padding:4px 0"><span class="grow" x-text="s.title"></span>
+              <button class="btn sm ghost" @click="mixShows = mixShows.filter(x => x.key !== s.key)">{{ icon("x", 14) }}</button></div>
+          </template>
+          <p class="faint" x-show="!mixShows.length" style="font-size:13px">Pick at least two.</p>
+        </div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <label class="field grow" style="margin:0"><span>Name</span><input class="input" x-model="mixTitle" placeholder="Saturday morning"></label>
+        <label class="field" style="margin:0"><span>Episodes in a row</span><input class="input" type="number" min="1" max="10" style="width:90px" x-model.number="mixBlock"></label>
+      </div>
+      <label class="row" style="margin-top:10px"><input type="checkbox" x-model="mixUnwatched"> Only episodes not watched yet</label>
+    </div>
+    <footer><button class="btn" @click="modal=null">Cancel</button>
+      <button class="btn primary" :disabled="busy || mixShows.length < 2 || !mixTitle.trim()" @click="doMix()">Create mix</button></footer>
+  </div>
+</div>
+
+<div class="modal-back" x-show="modal==='new'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null">
+    <header><h2 style="margin:0">New playlist</h2></header>
+    <div class="body">
+      <label class="field"><span>Name</span><input class="input" x-model="newTitle" placeholder="My playlist" @keydown.enter="createNew()"></label>
+      <div class="field"><span class="muted" style="font-size:13px">What goes in it?</span>
+        <div class="row">
+          <template x-for="t in [['music','Music'],['video','Movies & TV'],['photo','Photos']]">
+            <button class="chip" :class="{on: newType===t[0]}" @click="newType=t[0]" x-text="t[1]"></button>
+          </template>
+        </div>
+      </div>
+      <p class="faint" style="font-size:13px;margin-bottom:0">You'll add items next. Plex only stores a playlist once it has at least one item.</p>
+    </div>
+    <footer><button class="btn" @click="modal=null">Cancel</button><button class="btn primary" @click="createNew()">Continue</button></footer>
+  </div>
+</div>
+
+<div class="modal-back" x-show="modal==='deleted'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null">
+    <header><h2 style="margin:0">Recently deleted</h2></header>
+    <div class="body">
+      <p class="muted" style="margin-top:0">Playlists deleted with StaticFree can be brought back here.</p>
+      <template x-for="d in deleted" :key="d.id">
+        <div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)">
+          <div class="grow"><div x-text="d.title"></div>
+            <div class="faint" style="font-size:12.5px" x-text="d.n + ' items · deleted ' + new Date(d.created_at*1000).toLocaleString()"></div></div>
+          <button class="btn sm" @click="restoreDeleted(d)" :disabled="busy">Restore</button>
+        </div>
+      </template>
+      <p class="faint" x-show="!deleted.length">Nothing here.</p>
+    </div>
+    <footer><button class="btn" @click="modal=null">Close</button></footer>
+  </div>
+</div>
+
+<div class="content">
+  <div class="row toolbar pl-toolbar">
+    <div class="search pl-search" style="width:230px">{{ icon("search", 16) }}<input class="input" x-model="q" placeholder="Search playlists"></div>
+    <div class="chips scroll-chips">
+      <template x-for="t in [['all','All'],['music','Music'],['video','Video'],['photo','Photos'],['smart','Smart']]">
+        <button class="chip" :class="{on: type===t[0]}" @click="type=t[0]" x-text="t[1] + ' ' + countOf(t[0])"></button>
+      </template>
+    </div>
+    <div class="spacer grow hide-phone"></div>
+    <button class="btn sm ghost hide-phone" @click="newFolder()" title="Folders organize playlists here in StaticFree. Plex apps don't show folders.">+ Folder</button>
+    <select class="input" x-model="sort" style="width:auto" title="Sort playlists">
+      <option value="title">Name</option><option value="updated">Recently changed</option>
+      <option value="count">Most items</option><option value="duration">Longest</option>
+    </select>
+    <div class="chips" title="Grid or list">
+      <button class="chip" :class="{on: view==='grid'}" @click="setViewMode('grid')">Grid</button>
+      <button class="chip" :class="{on: view==='list'}" @click="setViewMode('list')">List</button>
+    </div>
+  </div>
+
+  <div x-show="loading" class="empty"><span class="spinner"></span> Loading playlists…</div>
+  <div x-show="err" class="empty" style="color:var(--bad)" x-text="err"></div>
+  <div x-show="!loading && !err && !shown().length" class="empty">
+    <span x-text="playlists.length ? 'No playlists match.' : 'No playlists yet.'"></span>
+  </div>
+
+  <template x-for="g in groups()" :key="g.id">
+  <div x-show="!loading">
+    <div class="folder-head" x-show="g.id !== 'none' || hasFolders()" @click="toggleFolder(g.id)">
+      <span x-text="closed[g.id] ? '▸' : '▾'"></span>
+      <span x-text="g.name"></span><span class="count" x-text="`${g.items.length}`"></span>
+      <template x-if="g.id !== 'none'">
+        <span class="row" style="gap:4px;margin-left:6px" @click.stop>
+          <button class="btn sm ghost" @click="renameFolder(g)" title="Rename folder">Rename</button>
+          <button class="btn sm ghost" @click="deleteFolder(g)" title="Remove the folder (its playlists stay)">Remove</button>
+        </span>
+      </template>
+    </div>
+  <template x-if="view==='list' && !closed[g.id]">
+    <div class="pl-list">
+      <template x-for="p in g.items" :key="p.key">
+        <a class="pl-list-row" :class="{picked: picked.includes(p.key)}" :href="`/playlists/${p.key}?user=${encodeURIComponent(user)}`"
+           @click="if (selecting) { $event.preventDefault(); togglePick(p.key); }">
+          <img :src="p.thumb ? thumbUrl(p.thumb, 120) : ''" x-show="p.thumb" loading="lazy" alt="" onerror="this.style.display='none'">
+          <div class="ph" x-show="!p.thumb"></div>
+          <div style="min-width:0"><div class="pl-title" x-text="p.title"></div>
+            <div class="faint" style="font-size:12px" x-text="[p.smart ? 'Smart' : '', p.kept_sorted ? 'Kept sorted' : '', p.follows || '', p.shared_with ? p.shared_with + ' copies kept updated' : ''].filter(Boolean).join(' · ')"></div></div>
+          <span class="faint" x-text="p.count + (p.count===1 ? ' item' : ' items')"></span>
+          <span class="faint" x-text="PM.fmtLong(p.duration)"></span>
+          <span class="faint" x-text="p.updated ? new Date(p.updated * 1000).toLocaleDateString() : ''"></span>
+        </a>
+      </template>
+    </div>
+  </template>
+  <div class="pl-grid" x-show="view==='grid' && !closed[g.id]">
+    <template x-for="p in g.items" :key="p.key">
+      <a class="pl-card" :class="{picked: picked.includes(p.key)}" :href="`/playlists/${p.key}?user=${encodeURIComponent(user)}`"
+         @click="if (selecting) { $event.preventDefault(); togglePick(p.key); }">
+        <span class="pick-box" x-show="selecting" x-text="picked.includes(p.key) ? (picked.indexOf(p.key) + 1) : ''"></span>
+        <div class="pl-art">
+          <span class="big" x-html="typeIcon(p)"></span>
+          <img :src="p.thumb ? thumbUrl(p.thumb, 300) : ''" x-show="p.thumb" loading="lazy" alt="" onerror="this.style.display='none'">
+          <span class="pl-type" x-html="typeIcon(p)"></span>
+        </div>
+        <div class="pl-meta">
+          <div class="pl-title" x-text="p.title"></div>
+          <div class="faint" style="font-size:12.5px">
+            <span x-text="p.count + (p.count===1 ? ' item' : ' items')"></span> ·
+            <span x-text="PM.fmtLong(p.duration)"></span>
+            <template x-if="p.smart"><span class="pill accent" style="margin-left:4px">Smart</span></template>
+          </div>
+          <template x-if="p.shared_with || p.managed">
+            <div style="margin-top:4px">
+              <span class="pill" x-show="p.shared_with" x-text="p.shared_with === 1 ? '1 copy kept updated' : p.shared_with + ' copies kept updated'"></span>
+              <span class="pill" x-show="p.managed" :title="p.follows" x-text="p.follows"
+                    style="display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom"></span>
+            </div>
+          </template>
+        </div>
+      </a>
+    </template>
+  </div>
+  </div>
+  </template>
+</div>
+</div>
+<script>
+function libraryPage(isAdmin) {
+  return {
+    isAdmin, users: [], user: PL.initialUser(), playlists: [], q: "", type: "all", sort: "title", loading: true, err: "",
+    modal: null, newTitle: "", newType: "music", deleted: [], busy: false, newMenu: false, moreMenu: false, peopleMenu: false,
+    selecting: false, picked: [], mergeTitle: "", mergeDedupe: false,
+    mixQ: "", mixResults: [], mixShows: [], mixTitle: "", mixBlock: 1, mixUnwatched: false,
+    togglePick(k) { this.picked = this.picked.includes(k) ? this.picked.filter(x => x !== k) : this.picked.concat([k]); },
+    titleOf(k) { return (this.playlists.find(p => p.key === k) || {}).title || k; },
+    openMerge() { this.mergeTitle = this.picked.map(k => this.titleOf(k)).slice(0, 3).join(" + "); this.modal = "merge"; },
+    async runCreate(url, body, label) {
+      this.busy = true;
+      try {
+        const r = await PM.post(`${url}?user=${encodeURIComponent(this.user)}`, body);
+        const job = await PM.waitJob(r.job);
+        PM.toast(`${label} (${job.result.count} items).`, "ok");
+        this.modal = null; this.selecting = false; this.picked = [];
+        location.href = `/playlists/${job.result.key}?user=${encodeURIComponent(this.user)}`;
+      } catch (e) { PM.error(e); }
+      this.busy = false;
+    },
+    doMerge() { this.runCreate("/playlists/api/merge", { playlists: this.picked, title: this.mergeTitle, dedupe: this.mergeDedupe }, "Merged"); },
+    async bulkDelete() {
+      if (!confirm(`Delete ${this.picked.length} playlists? You can restore them from Recently deleted.`)) return;
+      try {
+        await PM.post(`/playlists/api/bulk-delete?user=${encodeURIComponent(this.user)}`, { playlists: this.picked });
+        PM.toast(`Deleted ${this.picked.length} playlists.`, "ok");
+        this.picked = []; this.selecting = false; this.load();
+      } catch (e) { PM.error(e); }
+    },
+    async backup(everyone) {
+      this.busy = true;
+      try {
+        const r = await PM.post(`/playlists/api/backup?user=${encodeURIComponent(this.user)}`, { everyone });
+        const job = await PM.waitJob(r.job);
+        location.href = `/playlists/api/download/${job.result.file}`;
+        this.modal = null;
+      } catch (e) { PM.error(e); }
+      this.busy = false;
+    },
+    openMix() { this.mixQ = ""; this.mixResults = []; this.mixShows = []; this.mixTitle = ""; this.modal = "mix"; },
+    async mixSearch() {
+      if (this.mixQ.trim().length < 2) { this.mixResults = []; return; }
+      try { this.mixResults = (await PM.get(`/playlists/api/search?user=${encodeURIComponent(this.user)}&q=${encodeURIComponent(this.mixQ)}`)).results.filter(r => r.type === "show"); }
+      catch (e) { PM.error(e); }
+    },
+    mixAdd(s) { if (!this.mixShows.some(x => x.key === s.key)) this.mixShows.push(s); },
+    doMix() { this.runCreate("/playlists/api/mix", { shows: this.mixShows.map(s => s.key), title: this.mixTitle, block: this.mixBlock, unwatched: this.mixUnwatched }, "Mix created"); },
+    async init() {
+      if (isAdmin) PM.get("/api/users").then(r => this.users = r.users).catch(PM.error);
+      if (new URLSearchParams(location.search).get("deleted")) PM.toast("Playlist deleted. You can restore it from Recently deleted.", "ok");
+      await this.load();
+    },
+    createNew() {
+      const t = this.newTitle.trim() || "New playlist";
+      location.href = `/playlists/new?type=${this.newType}&title=${encodeURIComponent(t)}&user=${encodeURIComponent(this.user)}`;
+    },
+    async openDeleted() {
+      this.modal = "deleted"; this.deleted = [];
+      try { this.deleted = (await PM.get(`/playlists/api/deleted?user=${encodeURIComponent(this.user)}`)).deleted; } catch (e) { PM.error(e); }
+    },
+    async restoreDeleted(d) {
+      this.busy = true;
+      try {
+        const r = await PM.post(`/playlists/api/deleted/${d.id}/restore?user=${encodeURIComponent(this.user)}`);
+        await PM.waitJob(r.job);
+        PM.toast(`Restored "${d.title}".`, "ok");
+        this.deleted = this.deleted.filter(x => x.id !== d.id);
+        this.load();
+      } catch (e) { PM.error(e); }
+      this.busy = false;
+    },
+    thumbUrl(path, w) { return PL.thumbUrl(this.user, path, w); },
+    async load() {
+      this.loading = true; this.err = "";
+      this.loadFolders();
+      try { this.playlists = (await PM.get(`/playlists/api/list?user=${encodeURIComponent(this.user)}`)).playlists; }
+      catch (e) { this.err = e.message; }
+      this.loading = false;
+    },
+    isMine() { return !this.isAdmin || this.user === "owner"; },
+    changeUser() { location.href = this.user === "owner" ? "/playlists/" : `/playlists/?user=${encodeURIComponent(this.user)}`; },
+    whoName() { return (this.users.find(u => u.id === this.user) || {}).title || "This person"; },
+    matchType(p, t) { return t === "all" || (t === "smart" ? p.smart : p.type === t); },
+    countOf(t) { const n = this.playlists.filter(p => this.matchType(p, t)).length; return n ? `(${n})` : ""; },
+    shown() {
+      const q = this.q.trim().toLowerCase();
+      const list = this.playlists.filter(p => this.matchType(p, this.type) && (!q || p.title.toLowerCase().includes(q)));
+      const s = this.sort;
+      return list.sort((a, b) => s === "title" ? a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true })
+                                             : (b[s] || 0) - (a[s] || 0));
+    },
+    typeIcon(p) { return PL.typeIcon(p); },
+    // --- folders + grid/list view ---
+    folders: [], closed: {}, view: (() => { try { return localStorage.getItem("pm-view") || "grid"; } catch (e) { return "grid"; } })(),
+    setViewMode(v) { this.view = v; try { localStorage.setItem("pm-view", v); } catch (e) { /* ignore */ } },
+    hasFolders() { return this.folders.length > 0; },
+    toggleFolder(id) { this.closed = { ...this.closed, [id]: !this.closed[id] }; },
+    groups() {
+      const list = this.shown();
+      if (!this.folders.length) return [{ id: "none", name: "", items: list }];
+      const out = this.folders.map(f => ({ id: f.id, name: f.name, items: list.filter(p => p.folder === f.id) }));
+      out.push({ id: "none", name: "Not in a folder", items: list.filter(p => !p.folder || !this.folders.some(f => f.id === p.folder)) });
+      // While searching or filtering, hide empty folders so results stay compact.
+      const filtering = this.q.trim() || this.type !== "all";
+      return out.filter(g => g.items.length || (!filtering && g.id !== "none"));
+    },
+    async loadFolders() {
+      try { this.folders = (await PM.get(`/playlists/api/folders?user=${encodeURIComponent(this.user)}`)).folders; }
+      catch (e) { this.folders = []; }
+    },
+    fUrl(path) { return `/playlists/api/folders${path}?user=${encodeURIComponent(this.user)}`; },
+    async newFolder(assign) {
+      const name = (prompt("Folder name") || "").trim();
+      if (!name) return null;
+      try {
+        const r = await PM.post(this.fUrl(""), { name });
+        await this.loadFolders();
+        if (!assign) PM.toast(`Folder "${name}" created. Use Select to put playlists in it.`, "ok");
+        return r.id;
+      } catch (e) { PM.error(e); return null; }
+    },
+    async renameFolder(g) {
+      const name = (prompt("Rename folder", g.name) || "").trim();
+      if (!name || name === g.name) return;
+      try { await PM.post(this.fUrl(`/${g.id}/rename`), { name }); await this.loadFolders(); } catch (e) { PM.error(e); }
+    },
+    async deleteFolder(g) {
+      if (!confirm(`Remove the folder "${g.name}"? The playlists in it stay; they just won't be in a folder.`)) return;
+      try { await PM.post(this.fUrl(`/${g.id}/delete`)); await this.load(); } catch (e) { PM.error(e); }
+    },
+    async assignFolder(v) {
+      if (v === "-" || !this.picked.length) return;
+      let fid = v === "" ? null : v;
+      if (v === "new") { fid = await this.newFolder(true); if (!fid) return; }
+      try {
+        await PM.post(this.fUrl("/assign"), { keys: this.picked, folder: fid === null ? null : Number(fid) });
+        PM.toast(fid === null ? "Taken out of the folder." : `Put ${this.picked.length} in the folder.`, "ok");
+        this.picked = []; this.selecting = false;
+        await this.load();
+      } catch (e) { PM.error(e); }
+    },
+  };
+}
+</script>
+{% endblock %}

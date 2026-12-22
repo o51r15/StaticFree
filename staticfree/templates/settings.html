@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Settings · {{ app_name }}{% endblock %}
+{% block main %}
+<div class="topbar"><h1>Settings</h1></div>
+<div class="content" x-data="settingsPage()" x-init="load()" x-cloak style="display:grid;gap:16px;max-width:760px">
+  <section class="card">
+    <h2>Plex server</h2>
+    {% if server %}
+    <p class="muted"><b>{{ server.name }}</b> at <span class="mono">{{ server.url }}</span></p>
+    {% endif %}
+    <a class="btn" href="{{ url_for('core.setup') }}">Change server</a>
+  </section>
+
+  <section class="card">
+    <h2>Who can use StaticFree</h2>
+    <p class="muted">You (the server owner) always can. You can also let other people on your server sign in.
+      People with their own Plex account use <b>Sign in with Plex</b>. Plex Home profiles, including managed
+      accounts with no Plex login, pick their profile on the sign-in page and enter their Plex Home PIN (if they have one).
+      Either way, they only see their own playlists.</p>
+    <template x-for="a in allowed" :key="a.id">
+      <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
+        <div class="grow"><div x-text="a.title"></div>
+          <div class="faint" style="font-size:12px" x-text="loginHint(a)"></div></div>
+        <button class="btn sm danger" @click="setAccess(a.id, false)">Remove</button>
+      </div>
+    </template>
+    <p class="faint" x-show="!allowed.length">Nobody else yet.</p>
+    <div class="row" style="margin-top:12px">
+      <select class="input grow" x-model="pick">
+        <option value="">Choose a person…</option>
+        <template x-for="u in candidates()" :key="u.id"><option :value="u.id" x-text="u.title + (u.kind==='home' ? ' (Home)' : ' (Friend)')"></option></template>
+      </select>
+      <button class="btn" @click="setAccess(pick, true)" :disabled="!pick">Allow</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Background jobs</h2>
+    <p class="muted">Folder sync, progress mode, playlist repair, shared-copy updates, the arr webhook and how often each runs.</p>
+    <a class="btn" href="/playlists/automation">Open automation settings</a>
+    <a class="btn ghost" href="{{ url_for('core.activity') }}">Activity log</a>
+  </section>
+
+  <section class="card">
+    <h2>Appearance</h2>
+    <button class="btn" onclick="PM.toggleTheme()">Switch light / dark</button>
+  </section>
+</div>
+<script>
+function settingsPage() {
+  return {
+    allowed: {{ allowed|tojson }}, users: [], pick: "",
+    async load() { try { this.users = (await PM.get("/api/users")).users; } catch (e) { PM.error(e); } },
+    loginHint(a) {
+      const u = this.users.find(x => x.id === String(a.id));
+      if (!u) return "";
+      if (u.kind !== "home") return "Signs in with their own Plex account";
+      return u.protected ? "Picks their profile on the sign-in page and enters their Plex Home PIN"
+        : "Picks their profile on the sign-in page. No PIN is set, so anyone who can open StaticFree could too. Set a PIN in Plex: Settings → Plex Home.";
+    },
+    candidates() { const ids = new Set(this.allowed.map(a => String(a.id))); return this.users.filter(u => u.id !== "owner" && !ids.has(u.id)); },
+    async setAccess(id, allow) {
+      try {
+        await PM.post("/api/settings/access", { id, allow });
+        if (allow) { const u = this.users.find(x => x.id === String(id)); this.allowed.push({ id: Number(id), title: u.title }); this.pick = ""; }
+        else this.allowed = this.allowed.filter(a => String(a.id) !== String(id));
+        PM.toast(allow ? "Access granted" : "Access removed", "ok");
+      } catch (e) { PM.error(e); }
+    },
+  };
+}
+</script>
+{% endblock %}

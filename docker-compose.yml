@@ -1,0 +1,24 @@
+services:
+  staticfree:
+    # :latest follows the newest tagged release.
+    # Pin to an exact version in production, e.g. ghcr.io/o51r15/staticfree:1.7.0
+    # Note the image tags carry no "v" prefix even though the git tags do.
+    # :dev is the development stream and will break.
+    image: ghcr.io/o51r15/staticfree:latest
+    container_name: staticfree
+    restart: unless-stopped
+    ports:
+      - "8711:8711"
+    environment:
+      # Your own user and group ids (id -u, id -g), so the files in ./config
+      # belong to you. The container gives /config to them on start.
+      - PUID=1000
+      - PGID=1000
+      - TZ=America/New_York
+    volumes:
+      # Settings, your Plex sign-in, playlist history. Keep this.
+      - ./config:/config
+      # Optional: a folder of .m3u/.m3u8 files to keep in step with Plex.
+      # Left as it is, so PUID needs to be able to read it (and write it,
+      # to write playlists out).
+      # - ./playlists:/playlists

@@ -1,0 +1,80 @@
+name: Bug report
+description: Something did the wrong thing to a playlist, or didn't work at all
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: check the **Activity** page (admin) for an entry about it,
+        and [Troubleshooting](https://github.com/o51r15/StaticFree/wiki/Troubleshooting).
+
+        **Do not paste your Plex token or your `staticfree.db` anywhere in this issue.**
+
+  - type: input
+    id: version
+    attributes:
+      label: StaticFree version
+      description: "`http://your-server:8711/health` shows it"
+      placeholder: "1.7.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run it
+      options:
+        - Docker image
+        - Windows exe
+        - From source
+    validations:
+      required: true
+
+  - type: input
+    id: pms
+    attributes:
+      label: Plex Media Server version
+      placeholder: "1.43.0.10162"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where it happened
+      options:
+        - Signing in or setup
+        - Playlists page
+        - The editor
+        - Smart playlists
+        - Import
+        - Export or backup
+        - Copy to other people
+        - Automation (folder, progress mode, repair, keep sorted)
+        - Phone layout
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you did, what you expected, and what happened
+      placeholder: |
+        Sorted a 300-song playlist by artist and pressed Use this order, then Save.
+        Expected the playlist in artist order in Plex; the last 20 songs stayed at the bottom.
+    validations:
+      required: true
+
+  - type: textarea
+    id: activity
+    attributes:
+      label: Activity entry
+      description: The line from the Activity page, if there is one.
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines around the failure
+      description: From `logs/staticfree.log` in the data folder, or `docker logs staticfree`. Look them over before pasting.
+      render: shell

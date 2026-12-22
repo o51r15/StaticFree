@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Activity · {{ app_name }}{% endblock %}
+{% block main %}
+<div class="topbar"><h1>Activity</h1></div>
+<div class="content" style="display:grid;gap:16px;max-width:980px">
+  <section class="card">
+    <h2>Recent jobs</h2>
+    {% for j in jobs %}
+    <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
+      <span class="pill {{ 'ok' if j.status=='done' else 'bad' if j.status=='failed' else 'accent' }}">{{ j.status }}</span>
+      <span class="grow">{{ j.title }}{% if j.message and j.status=='failed' %} <span class="faint">· {{ j.message }}</span>{% endif %}</span>
+      <span class="faint" data-ts="{{ j.created_at }}"></span>
+    </div>
+    {% else %}<p class="faint">No jobs yet.</p>{% endfor %}
+  </section>
+  <section class="card">
+    <h2>Changes</h2>
+    {% for r in rows %}
+    <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
+      <span class="pill {{ 'bad' if r.level=='error' else 'warn' if r.level=='warn' else '' }}">{{ r.level }}</span>
+      <span class="grow">{{ r.message }}{% if r.actor %} <span class="faint">· {{ r.actor }}</span>{% endif %}</span>
+      <span class="faint" data-ts="{{ r.ts }}"></span>
+    </div>
+    {% else %}<p class="faint">Nothing yet.</p>{% endfor %}
+  </section>
+</div>
+<script>
+document.querySelectorAll("[data-ts]").forEach(el => el.textContent = new Date(parseFloat(el.dataset.ts) * 1000).toLocaleString());
+</script>
+{% endblock %}

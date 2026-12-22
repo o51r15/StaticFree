@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Automation · {{ app_name }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('playlists.static', filename='playlists.css') }}?v={{ version }}">{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('playlists.static', filename='automation.js') }}?v={{ version }}"></script>
+{% endblock %}
+{% block main %}
+<div x-data="automationPage()" x-init="init()" x-cloak style="display:contents">
+<div class="topbar">
+  <a class="btn ghost sm" href="/playlists/">{{ icon("back", 16) }}</a>
+  <h1>Automation</h1>
+</div>
+<div class="content">
+<div style="max-width:900px;display:grid;gap:16px" x-show="d">
+
+  <!-- folder sync -->
+  <section class="card">
+    <h2>Playlist files folder</h2>
+    <p class="muted" style="margin-top:0">Keep Plex playlists in step with .m3u / .m3u8 files, for example from MediaMonkey, MusicBee or foobar2000.
+      A file you sync <b>into Plex</b> stays the master: edit it in your player and Plex follows. A playlist you <b>write out</b> is saved here as m3u8 whenever it changes.</p>
+    <div class="row">
+      <input class="input grow" x-model="folder" :placeholder="d?.folder_hint">
+      <button class="btn" @click="save({folder})">Save folder</button>
+    </div>
+    <p class="faint" style="font-size:13px" x-show="d && d.folder && !d.folder_ok">That folder can't be found from where StaticFree runs. In Docker, mount it into the container (for example to /playlists).</p>
+
+    <template x-if="d && d.folder_ok">
+      <div style="margin-top:14px">
+        <div class="row" style="margin-bottom:6px">
+          <div class="muted grow" style="font-size:13px">Files in the folder</div>
+          <label class="row faint" style="font-size:13px">For
+            <select class="input" style="padding:3px 6px" x-model="who"><template x-for="u in users" :key="u.id"><option :value="u.id" x-text="u.title"></option></template></select>
+          </label>
+        </div>
+        <p class="faint" x-show="!d.files.length">No .m3u or .m3u8 files there yet.</p>
+        <template x-for="f in d.files" :key="f.file">
+          <div class="row" style="padding:6px 0;border-top:1px solid var(--line)">
+            <div class="grow"><div class="mono" style="font-size:13px" x-text="f.file"></div>
+              <div class="faint" style="font-size:12px" x-show="f.link" x-text="linkLine(f.link)"></div></div>
+            <template x-if="f.link">
+              <span class="pill" :class="{ok: f.link.status==='ok', bad: f.link.status==='error'}"
+                    x-text="f.link.direction==='in' ? 'into Plex' : 'written by StaticFree'"></span>
+            </template>
+            <button class="btn sm" x-show="!f.link" @click="linkFile(f.file)">Sync into Plex</button>
+            <button class="btn sm" x-show="f.link" @click="syncLink(f.link)" title="Sync now">{{ icon("refresh", 14) }}</button>
+            <button class="btn sm ghost" x-show="f.link" @click="unlink(f.link)">Stop</button>
+          </div>
+        </template>
+
+        <div class="muted" style="font-size:13px;margin:14px 0 6px">Write a playlist to the folder</div>
+        <div class="row">
+          <select class="input grow" x-model="outKey">
+            <option value="">Choose a playlist…</option>
+            <template x-for="p in outChoices()" :key="p.key"><option :value="p.key" x-text="p.title"></option></template>
+          </select>
+          <button class="btn" :disabled="!outKey" @click="linkOut()">Write it out</button>
+        </div>
+        <div class="row" style="margin-top:10px;flex-wrap:wrap">
+          <span class="faint" style="font-size:13px">File paths in written playlists:</span>
+          <select class="input" x-model="style" @change="save({folder_style: style})">
+            <option value="plex">As Plex sees them</option>
+            <option value="relative">Relative to the library folder</option>
+            <option value="replace">Swap the start of the path</option>
+          </select>
+          <template x-if="style==='replace'">
+            <span class="row"><input class="input" x-model="find" placeholder="/data/music" style="width:160px">→
+              <input class="input" x-model="replace" placeholder="M:\Music" style="width:160px">
+              <button class="btn sm" @click="save({folder_find: find, folder_replace: replace})">Save</button></span>
+          </template>
+        </div>
+      </div>
+    </template>
+  </section>
+
+  <!-- progress mode -->
+  <section class="card">
+    <h2>Progress mode</h2>
+    <p class="muted" style="margin-top:0">Playlists that hide what's been watched, so play always starts at the next item. Turn it on from a playlist's ⋯ menu.</p>
+    <p class="faint" x-show="d && !d.progress.length">None yet.</p>
+    <template x-for="p in d?.progress || []" :key="p.id">
+      <div class="row" style="padding:6px 0;border-top:1px solid var(--line)">
+        <div class="grow"><a :href="`/playlists/${p.key}?user=${encodeURIComponent(p.user)}`" x-text="p.title"></a>
+          <span class="faint" style="font-size:13px" x-text="' · ' + p.user_title"></span>
+          <div class="faint" style="font-size:12px" x-text="p.message || `${p.left} of ${p.total} left`"></div></div>
+        <button class="btn sm" @click="progress(p, 'reset')">Reset</button>
+        <button class="btn sm ghost" @click="progress(p, 'off')">Turn off</button>
+      </div>
+    </template>
+  </section>
+
+  <!-- repair -->
+  <section class="card">
+    <h2>Playlist repair</h2>
+    <p class="muted" style="margin-top:0">When Sonarr, Radarr or Lidarr replace a file, Plex can drop it from every playlist. StaticFree notices and puts the new version back in the same spot. Items someone removed on purpose are never put back.</p>
+    <div class="row" style="flex-wrap:wrap">
+      <span class="faint" style="font-size:13px">Check playlists of</span>
+      <select class="input" x-model="healthUsers" @change="save({health_users: healthUsers})">
+        <option value="all">Everyone</option><option value="owner">Only me</option>
+      </select>
+      <div class="spacer grow"></div>
+      <button class="btn" :disabled="busy" @click="runTask('playlists.health')">{{ icon("refresh", 15) }} Check now</button>
+    </div>
+    <p class="faint" style="font-size:13px" x-show="d?.health_last" x-text="healthLine()"></p>
+
+    <div class="muted" style="font-size:13px;margin:14px 0 6px">Sonarr / Radarr / Lidarr webhook (optional, checks right after an import)</div>
+    <div class="row">
+      <input class="input grow mono" readonly :value="hookUrl()" @focus="$event.target.select()" style="font-size:12.5px">
+      <button class="btn sm" @click="copyHook()">Copy</button>
+      <button class="btn sm ghost" @click="newKey()" title="Make a new key (the old URL stops working)">New key</button>
+    </div>
+    <p class="faint" style="font-size:12.5px">In the arr app: Settings → Connect → + → Webhook. Paste this URL, method POST, tick On Import and On Upgrade.</p>
+  </section>
+
+  <!-- schedule -->
+  <section class="card">
+    <h2>How often</h2>
+    <template x-for="t in tasks" :key="t.id">
+      <div class="row" style="padding:5px 0">
+        <span class="grow" x-text="t.label"></span>
+        <span class="faint" style="font-size:13px">every</span>
+        <input class="input" type="number" min="1" max="1440" x-model.number="t.minutes" style="width:80px">
+        <span class="faint" style="font-size:13px">min</span>
+        <button class="btn sm ghost" :disabled="busy" @click="runTask(t.id)">Run now</button>
+      </div>
+    </template>
+    <button class="btn primary" style="margin-top:8px" @click="saveTasks()">Save</button>
+  </section>
+</div>
+</div>
+</div>
+{% endblock %}

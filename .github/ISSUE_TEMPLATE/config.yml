@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Installation
+    url: https://github.com/o51r15/StaticFree/wiki/Installation
+    about: Docker, the Windows exe, running from source, image tags
+  - name: Troubleshooting
+    url: https://github.com/o51r15/StaticFree/wiki/Troubleshooting
+    about: Start here when something isn't working
+  - name: FAQ
+    url: https://github.com/o51r15/StaticFree/wiki/FAQ
+    about: Plex Pass, other people's playlists, Spotify, and the rest

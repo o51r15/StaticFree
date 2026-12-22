@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Smart playlist · {{ app_name }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('playlists.static', filename='playlists.css') }}?v={{ version }}">{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('playlists.static', filename='common.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('playlists.static', filename='smart.js') }}?v={{ version }}"></script>
+{% endblock %}
+{% block main %}
+<div x-data='smartPage({{ user|tojson }}, {{ key|tojson }})' x-init="init()" x-cloak style="display:contents">
+<div class="topbar">
+  <a class="btn ghost sm" :href="key ? `/playlists/${key}?user=${encodeURIComponent(user)}` : `/playlists/?user=${encodeURIComponent(user)}`">{{ icon("back", 16) }}</a>
+  <h1 x-text="key ? 'Edit rules' : 'New smart playlist'"></h1>
+</div>
+<div class="content">
+<div class="smart-grid" x-show="cat">
+  <!-- rules -->
+  <section class="card" style="align-self:start">
+    <template x-if="!key">
+      <div>
+        <div class="chips" style="margin-bottom:12px">
+          <template x-for="(label, k) in cat?.kinds || {}" :key="k">
+            <button class="chip" :class="{on: spec.kind===k}" @click="setKind(k)" :disabled="!(cat.sections[k] || []).length" x-text="label"></button>
+          </template>
+        </div>
+        <label class="field" x-show="(cat?.sections[spec.kind] || []).length > 1"><span>From library</span>
+          <select class="input" x-model="spec.section" @change="changed()">
+            <template x-for="s in cat?.sections[spec.kind] || []" :key="s.key"><option :value="s.key" x-text="s.title"></option></template>
+          </select></label>
+      </div>
+    </template>
+
+    <div class="row" style="margin:6px 0 10px;flex-wrap:wrap">
+      <span>Match</span>
+      <select class="input" style="width:auto" x-model="spec.match" @change="changed()" :disabled="spec.rules.length < 2">
+        <option value="all">all</option><option value="any">any</option>
+      </select>
+      <span x-text="spec.rules.length < 2 ? 'of these rules' : 'of these rules:'"></span>
+    </div>
+
+    <template x-for="(r, i) in spec.rules" :key="r.id">
+      <div class="rule-row">
+        <select class="input" x-model="r.field" @change="fieldChanged(r)">
+          <template x-for="f in fields()" :key="f.id"><option :value="f.id" x-text="f.label"></option></template>
+        </select>
+        <select class="input" x-model="r.op" @change="changed()">
+          <template x-for="o in ops(r)" :key="o.id"><option :value="o.id" x-text="o.label"></option></template>
+        </select>
+        <div class="rule-value">
+          <template x-if="type(r)==='tag' && (choiceList[r.field] || []).length">
+            <select class="input" x-model="r.value" @change="changed()">
+              <template x-for="c in choiceList[r.field]" :key="c"><option :value="c" x-text="c"></option></template>
+            </select>
+          </template>
+          <template x-if="(type(r)==='tag' && !(choiceList[r.field] || []).length) || type(r)==='string'">
+            <input class="input" x-model="r.value" @input.debounce.500ms="changed()" placeholder="Type to match">
+          </template>
+          <template x-if="type(r)==='integer'"><input class="input" type="number" x-model="r.value" @input.debounce.500ms="changed()"></template>
+          <template x-if="type(r)==='decade'">
+            <select class="input" x-model="r.value" @change="changed()">
+              <template x-for="d in decades" :key="d"><option :value="d" x-text="d + 's'"></option></template>
+            </select>
+          </template>
+          <template x-if="type(r)==='stars'">
+            <select class="input" x-model="r.value" @change="changed()">
+              <template x-for="n in [1,2,3,4,5]" :key="n"><option :value="n" x-text="'★'.repeat(n)"></option></template>
+            </select>
+          </template>
+          <template x-if="type(r)==='date'">
+            <div class="row" style="gap:6px"><input class="input" type="number" min="1" x-model="r.amount" @input.debounce.500ms="changed()" style="width:80px">
+              <select class="input" x-model="r.unit" @change="changed()"><template x-for="u in cat.date_units" :key="u"><option :value="u" x-text="u"></option></template></select></div>
+          </template>
+          <template x-if="type(r)==='boolean'">
+            <select class="input" x-model="r.value" @change="changed()"><option value="1">yes</option><option value="0">no</option></select>
+          </template>
+        </div>
+        <button class="btn sm ghost" @click="removeRule(i)" title="Remove this rule">–</button>
+      </div>
+    </template>
+    <button class="btn sm" @click="addRule()" style="margin-top:6px">+ Add rule</button>
+    <p class="faint" style="font-size:13px" x-show="!spec.rules.length">No rules: everything in the library matches.</p>
+
+    <div class="sep-line"></div>
+    <div class="row" style="flex-wrap:wrap;gap:10px">
+      <label class="row"><input type="checkbox" x-model="useLimit" @change="changed()"> Limit to</label>
+      <input class="input" type="number" min="1" x-model="spec.limit" :disabled="!useLimit" @input.debounce.500ms="changed()" style="width:90px">
+      <span>items</span>
+      <span class="spacer grow"></span>
+      <span>Order</span>
+      <select class="input" style="width:auto" x-model="spec.order" @change="changed()">
+        <option value="">Plex's default</option>
+        <template x-for="o in cat?.orders[spec.kind] || []" :key="o.id"><option :value="o.id" x-text="o.label"></option></template>
+      </select>
+    </div>
+
+    <div class="sep-line"></div>
+    <template x-if="!key">
+      <div style="display:grid;gap:10px">
+        <label class="field"><span>Name</span><input class="input" x-model="title" placeholder="My smart playlist"></label>
+        <label class="row" style="align-items:flex-start;flex-wrap:nowrap"><input type="radio" value="live" x-model="mode">
+          <span><b>Keep it up to date</b><br><span class="faint" style="font-size:13px">A Plex smart playlist: Plex re-checks the rules, so new matches appear by themselves.</span></span></label>
+        <label class="row" style="align-items:flex-start;flex-wrap:nowrap"><input type="radio" value="once" x-model="mode">
+          <span><b>Save what matches now</b><br><span class="faint" style="font-size:13px">A regular playlist you can edit and reorder. You can refill it from the rules later.</span></span></label>
+        <button class="btn primary" :disabled="busy || !preview || !preview.count" @click="create()" x-text="busy ? 'Creating…' : 'Create playlist'"></button>
+      </div>
+    </template>
+    <template x-if="key">
+      <div class="row">
+        <span class="faint grow" style="font-size:13px" x-text="live ? 'Plex applies the new rules right away.' : 'The playlist is refilled with what matches now.'"></span>
+        <button class="btn primary" :disabled="busy || !preview" @click="saveRules()" x-text="busy ? 'Saving…' : 'Save rules'"></button>
+      </div>
+    </template>
+  </section>
+
+  <!-- live preview -->
+  <section class="card smart-preview">
+    <div class="row" style="margin-bottom:8px">
+      <h2 style="margin:0" class="grow">Preview</h2>
+      <span class="spinner" x-show="loading"></span>
+    </div>
+    <p class="muted" style="margin-top:0" x-show="preview && !err" x-text="summary()"></p>
+    <p style="color:var(--bad)" x-show="err" x-text="err"></p>
+    <div class="preview-list">
+      <template x-for="it in preview?.items || []" :key="it.key">
+        <div class="lib-row" style="cursor:default">
+          <img :src="it.thumb ? PL.thumbUrl(user, it.thumb, 72) : ''" x-show="it.thumb" loading="lazy" alt="">
+          <div class="ph" x-show="!it.thumb"></div>
+          <div style="min-width:0;flex:1"><div class="t" x-text="it.title"></div><div class="s" x-text="sub(it)"></div></div>
+          <span class="faint" style="font-size:12px" x-text="PM.fmtDuration(it.duration)"></span>
+        </div>
+      </template>
+    </div>
+  </section>
+</div>
+</div>
+</div>
+{% endblock %}

@@ -1,0 +1,16 @@
+StaticFree includes third-party software:
+
+- Alpine.js 3.14.9 (staticfree/static/vendor/alpine.min.js)
+  Copyright (c) 2019-2024 Caleb Porzio and contributors. MIT License.
+  https://github.com/alpinejs/alpine
+
+- Tabulator 6.3.1 (staticfree/static/vendor/tabulator.min.js, tabulator.min.css)
+  Copyright (c) 2015-2025 Oliver Folkerd. MIT License.
+  https://github.com/olifolkerd/tabulator
+
+- Figtree (staticfree/static/fonts/Figtree.woff2)
+  Copyright 2022 The Figtree Project Authors. SIL Open Font License 1.1,
+  included in staticfree/static/fonts/Figtree-OFL.txt.
+  https://github.com/erikdkennedy/figtree
+
+StaticFree is not affiliated with or endorsed by Plex, Inc.

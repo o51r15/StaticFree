@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Choose your server · {{ app_name }}{% endblock %}
+{% block main %}
+<div class="topbar"><h1>Choose your server</h1></div>
+<div class="content" x-data="setup()" x-init="load()" x-cloak>
+  <div class="card" style="max-width:640px">
+    {% if current %}<p class="muted">Currently using <b>{{ current.name }}</b> at <span class="mono">{{ current.url }}</span>.</p>{% endif %}
+    <p class="muted" x-show="loading"><span class="spinner"></span> Looking up your servers on plex.tv…</p>
+    <p style="color:var(--bad)" x-show="err" x-text="err"></p>
+    <template x-for="s in servers" :key="s.machine_id">
+      <div class="row card" style="margin-bottom:10px;padding:14px">
+        <div class="grow"><b x-text="s.name"></b> <span class="faint" x-text="'v' + (s.version||'')"></span>
+          <div class="faint mono" style="font-size:12px" x-text="s.connections.map(c => c.uri).slice(0,3).join('  ·  ')"></div></div>
+        <button class="btn primary" @click="choose(s.machine_id)" :disabled="saving">Use this server</button>
+      </div>
+    </template>
+    <p class="muted" x-show="!loading && !servers.length && !err">No servers owned by this account were found.</p>
+    <details style="margin-top:14px">
+      <summary class="faint" style="cursor:pointer;font-size:13px">Enter the server address yourself</summary>
+      <form class="row" style="margin-top:10px" @submit.prevent="manual">
+        <input class="input grow" x-model="url" placeholder="http://192.168.1.10:32400">
+        <button class="btn" :disabled="saving">Connect</button>
+      </form>
+    </details>
+    <p x-show="saving" class="muted"><span class="spinner"></span> Connecting…</p>
+  </div>
+</div>
+<script>
+function setup() {
+  return {
+    servers: [], loading: true, saving: false, err: "", url: "",
+    async load() {
+      try { this.servers = (await PM.get("/setup/servers")).servers; }
+      catch (e) { this.err = e.message; }
+      this.loading = false;
+    },
+    async save(body) {
+      this.saving = true; this.err = "";
+      try { const r = await PM.post("/setup", body); PM.toast(`Connected to ${r.name}`, "ok"); location.href = "/"; }
+      catch (e) { this.err = e.message; this.saving = false; }
+    },
+    choose(id) { this.save({ machine_id: id }); },
+    manual() { this.save({ url: this.url }); },
+  };
+}
+</script>
+{% endblock %}

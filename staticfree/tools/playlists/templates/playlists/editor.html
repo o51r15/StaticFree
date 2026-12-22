@@ -1,0 +1,374 @@
+{% extends "base.html" %}
+{% block title %}Playlist · {{ app_name }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/tabulator.min.css') }}">
+<link rel="stylesheet" href="{{ url_for('playlists.static', filename='playlists.css') }}?v={{ version }}">
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/tabulator.min.js') }}"></script>
+<script src="{{ url_for('playlists.static', filename='common.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('playlists.static', filename='library.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('playlists.static', filename='editor.js') }}?v={{ version }}"></script>
+{% endblock %}
+{% block main %}
+<div x-data='editorPage({{ key|tojson }}, {{ user|tojson }}, {{ is_admin|tojson }}, {{ kind|tojson }}, {{ (title or "")|tojson }})'
+     x-init="init()" x-cloak style="display:contents">
+<div class="topbar">
+  <a class="btn ghost sm" :href="`/playlists/?user=${encodeURIComponent(user)}`" title="All playlists">{{ icon("back", 16) }}</a>
+  <span x-html="pl ? PL.typeIcon(pl) : ''" style="display:flex"></span>
+  <h1 class="pl-heading" x-text="pl ? pl.title : 'Loading…'" @click="pl && !pl.smart && openDetails()" :title="pl && !pl.smart ? 'Rename or add a description' : ''"></h1>
+  <template x-if="pl && pl.smart"><span class="pill accent">Smart</span></template>
+  <template x-if="draft"><span class="pill warn">Not saved yet</span></template>
+  <span class="faint" x-show="userTitle" x-text="'· ' + userTitle"></span>
+  <div class="spacer"></div>
+  <button class="btn ghost hide-phone" x-show="!draft" @click="openPicker('open')" title="Open another playlist">{{ icon("playlist", 16) }}<span class="lbl">Playlists</span></button>
+  <button class="btn ghost hide-phone" @click="showLib = !showLib" title="Show or hide your library">{{ icon("music", 16) }}<span class="lbl">Library</span></button>
+  <button class="btn primary sm show-phone" x-show="editable || draft" @click="showLib = !showLib" x-text="showLib ? 'Done' : '+ Add'" title="Add from your library"></button>
+  <button class="btn ghost hide-phone" @click="reload()" x-show="!draft" title="Reload from Plex">{{ icon("refresh", 16) }}</button>
+  <div class="menu-wrap" x-show="!draft" @click.outside="menuOpen=false">
+    <button class="btn ghost" @click="menuOpen=!menuOpen" title="More">{{ icon("more", 16) }}</button>
+    <div class="menu" x-show="menuOpen" x-transition.opacity>
+      <button @click="openDetails()" x-show="editable">Rename / description / cover</button>
+      <a x-show="pl && pl.rules && !pl.smart" :href="`/playlists/smart?key=${key}&user=${encodeURIComponent(user)}`">{{ icon("smart", 15) }} Refill from rules…</a>
+      <button @click="openHistory()">{{ icon("history", 15) }} History</button>
+      <button @click="openDupes()" x-show="editable">Find duplicates</button>
+      <button @click="menuOpen=false; modal='split'">Split into parts</button>
+      <button @click="progressOn()" x-show="editable && pl && !pl.progress" title="Plex shows only what you haven't watched yet">Progress mode (hide watched)</button>
+      <button @click="isAdmin ? openShare() : duplicate()">{{ icon("copy", 15) }} Copy to…</button>
+      <button @click="menuOpen=false; modal='export'">{{ icon("download", 15) }} Export…</button>
+      <button @click="convertSmart()" x-show="pl && pl.smart">Convert to regular playlist</button>
+      <div class="sep"></div>
+      <button class="danger" @click="remove()">{{ icon("trash", 15) }} Delete playlist</button>
+    </div>
+  </div>
+</div>
+
+<div class="content fill" style="padding:0">
+  <template x-if="loadError"><div class="notice bad"><span x-text="loadError"></span></div></template>
+  <template x-if="repair && loadError">
+    <div class="notice warn">
+      <span>Point this smart playlist at a library that exists:</span>
+      <select class="input" x-model="repairSection">
+        <option value="">Choose a library…</option>
+        <template x-for="s in repair.sections.filter(s => pl.type !== 'music' || s.kind === 'music')" :key="s.key"><option :value="s.key" x-text="s.title"></option></template>
+      </select>
+      <button class="btn sm primary" :disabled="!repairSection" @click="doRepair()">Repair</button>
+    </div>
+  </template>
+  <template x-if="pl && pl.progress">
+    <div class="notice">{{ icon("check", 16) }}
+      <span class="grow" x-text="pl.progress.finished ? 'Progress mode: everything is watched. Reset to start over.'
+        : `Progress mode is on: watched items are taken out of the Plex playlist, so it starts at the next one. ${pl.progress.left} of ${pl.progress.total} left.`"></span>
+      <button class="btn sm" @click="progressReset()">Reset</button>
+      <button class="btn sm ghost" @click="progressOff()">Turn off</button>
+    </div>
+  </template>
+  <template x-if="pl && pl.autosort">
+    <div class="notice">{{ icon("check", 16) }}
+      <span class="grow" x-text="`Kept sorted: ${pl.autosort.label}. New items move into place within a few minutes, so dragging rows by hand will be undone.` + (pl.autosort.message ? ' Last problem: ' + pl.autosort.message : '')"></span>
+      <button class="btn sm ghost" @click="autosortCall(null, 'This playlist is no longer kept sorted.')">Stop</button>
+    </div>
+  </template>
+  <template x-if="pl && pl.managed_from">
+    <div class="notice">{{ icon("users", 16) }}<span>This copy updates itself from <b x-text="pl.managed_from"></b>. Changes made here are replaced the next time it updates, so edit the original instead.</span></div>
+  </template>
+  <template x-if="pl && pl.smart && !loadError">
+    <div class="notice">{{ icon("smart", 16) }}<span class="grow">This is a smart playlist. Plex fills it from rules, so its items can't be edited one by one.</span>
+      <a class="btn sm" x-show="pl.rules" :href="`/playlists/smart?key=${key}&user=${encodeURIComponent(user)}`">Edit rules</a>
+      <button class="btn sm" @click="convertSmart()">Make an editable copy</button></div>
+  </template>
+
+  <div class="ed" :class="{'no-lib': !showLib, 'lib-open': showLib}">
+    <aside class="ed-lib" x-show="showLib" x-data="libraryPane(user, $data)" x-init="init()">
+      <div class="head">
+        <select class="input" x-model="section" @change="openSection()">
+          <option value="">Search everything</option>
+          <template x-for="s in sections" :key="s.key"><option :value="s.key" x-text="s.title"></option></template>
+        </select>
+        <div class="search">{{ icon("search", 16) }}<input class="input" x-model="q" @input.debounce.350ms="doSearch()" placeholder="Search your library"></div>
+        <div class="crumbs" x-show="stack.length">
+          <a href="#" @click.prevent="back()">{{ icon("back", 14) }} Back</a>
+          <span class="faint" x-text="stack.map(s => s.title).join(' / ')"></span>
+        </div>
+      </div>
+      <div class="list" @scroll.passive="maybeMore($event)">
+        <template x-for="it in items" :key="it.key">
+          <div class="lib-row" :class="{sel: picked.has(it.key)}" @click="click(it, $event)" @dblclick="it.leaf ? editor.addKeys([it.key]) : open(it)"
+               draggable="true" @dragstart="dragStart(it, $event)">
+            <img :src="it.thumb ? PL.thumbUrl(user, it.thumb, 72) : ''" x-show="it.thumb" loading="lazy" alt="">
+            <div class="ph" x-show="!it.thumb"></div>
+            <div style="min-width:0;flex:1">
+              <div class="t" x-text="it.title"></div>
+              <div class="s" x-text="it.sub || it.type"></div>
+            </div>
+            <span class="faint" style="font-size:12px" x-text="it.leaf ? PM.fmtDuration(it.duration) : (it.count ? it.count : '')"></span>
+            <button class="btn ghost sm" x-show="!it.leaf" @click.stop="open(it)" title="Open">›</button>
+          </div>
+        </template>
+        <div x-show="busy" class="empty" style="padding:20px"><span class="spinner"></span></div>
+        <div x-show="!busy && !items.length" class="empty" style="padding:30px 16px" x-text="hint()"></div>
+      </div>
+      <div class="lib-foot" x-show="editor.editable || editor.draft">
+        <span class="faint grow" x-text="picked.size ? picked.size + ' selected' : (PL.phone() ? 'Tap to select, then Add' : 'Select, then add · or drag onto the list')"></span>
+        <select class="input" style="width:auto;padding:3px 6px;font-size:12.5px" :value="editor.addTop ? 'top' : 'end'" title="Where new items go"
+                @change="editor.addTop = $event.target.value === 'top'; try { localStorage.setItem('pm-addtop', editor.addTop ? '1' : '0'); } catch {}">
+          <option value="end">at the end</option><option value="top">at the top</option>
+        </select>
+        <button class="btn sm primary" :disabled="!picked.size" @click="editor.addKeys([...picked]); picked = new Set()">{{ icon("plus", 14) }} Add</button>
+      </div>
+    </aside>
+
+    <section class="ed-main">
+      <div class="ed-bar">
+        <div class="search ed-search" style="width:260px">{{ icon("search", 16) }}<input class="input" x-model="filter" @input.debounce.200ms="applyFilter()" placeholder="Search this playlist"></div>
+        <select class="input" style="width:auto" :value="viewMode" @change="setView($event.target.value)" title="Sort what you see. Use this order makes it the playlist's order.">
+          <option value="">Playlist order</option>
+          <template x-for="[id, label] in viewSorts()" :key="id"><option :value="id" x-text="label" :selected="viewMode===id"></option></template>
+        </select>
+        <template x-if="sortedBy">
+          <div class="row" style="gap:6px">
+            <span class="faint" x-show="!viewMode" x-text="'Sorted by ' + sortedBy"></span>
+            <button class="btn sm primary" x-show="editable || draft" @click="useViewOrder()" title="Make this the playlist's order (then Save)">{{ icon("check", 14) }} Use this order</button>
+            <button class="btn sm" x-show="canKeepSorted()" @click="keepSortedOn()" title="StaticFree puts the playlist back in this order whenever it changes, so new items don't just land at the end">Keep it sorted</button>
+            <button class="btn sm ghost" @click="clearSort()">Cancel</button>
+          </div>
+        </template>
+        <button class="btn sm ghost" :class="{on: grouped}" x-show="items.some(i => i.type === 'episode')" @click="toggleGroup()" title="Show episodes grouped by show and season">Group by show</button>
+        <div class="spacer grow"></div>
+        <template x-if="(editable || draft) && selCount">
+          <div class="row" style="gap:6px">
+            <button class="btn sm" @click="moveSelected('top')" title="Move to top">Top</button>
+            <button class="btn sm" @click="moveSelected('up')" title="Move up">↑</button>
+            <button class="btn sm" @click="moveSelected('down')" title="Move down">↓</button>
+            <button class="btn sm" @click="moveSelected('bottom')" title="Move to bottom">Bottom</button>
+            <button class="btn sm danger" @click="removeSelected()" title="Remove (Delete key)">{{ icon("trash", 14) }} Remove</button>
+          </div>
+        </template>
+        <button class="btn sm ghost" x-show="(editable || draft) && !selCount && items.length > 1" @click="shuffle()" title="Shuffle the order">Shuffle</button>
+        <button class="btn sm ghost" x-show="undoStack.length" @click="undo()" title="Undo (Ctrl+Z)">{{ icon("undo", 14) }}</button>
+      </div>
+
+      <div class="savebar" x-show="dirty || saving || lastSnapshot" x-transition>
+        <template x-if="saving">
+          <div class="row grow"><span class="spinner"></span><span x-text="saveMsg"></span>
+            <div class="progress grow" style="max-width:320px"><div :style="`width:${saveProgress}%`"></div></div></div>
+        </template>
+        <template x-if="!saving && dirty">
+          <div class="row grow"><span class="dirty-dot"></span><span>You have unsaved changes</span><div class="spacer grow"></div>
+            <button class="btn sm" @click="discard()">Discard</button>
+            <button class="btn sm primary" @click="save()">{{ icon("save", 14) }} Save to Plex</button></div>
+        </template>
+        <template x-if="!saving && !dirty && lastSnapshot">
+          <div class="row grow"><span class="faint">{{ icon("check", 14) }} Saved to Plex.</span><div class="spacer grow"></div>
+            <button class="btn sm" @click="undoSave()">{{ icon("undo", 14) }} Undo</button>
+            <button class="btn sm ghost" @click="lastSnapshot=null">Dismiss</button></div>
+        </template>
+      </div>
+
+      <div class="ed-table" :class="{drop: dropHint}" id="pl-table"></div>
+      <div class="sugg" x-show="!draft && (editable)">
+        <div class="sugg-head">
+          <button class="btn sm ghost" @click="toggleSugg()" x-text="sugg.open ? '▾ Suggestions' : '▸ Suggestions'"></button>
+          <span class="faint grow" x-show="sugg.open" x-text="sugg.note || (sugg.items.length ? 'Based on what\'s in this playlist. Click + or drag one in.' : '')"></span>
+          <span class="spinner" x-show="sugg.loading"></span>
+          <button class="btn sm ghost" x-show="sugg.open && !sugg.loading" @click="loadSugg()" title="Refresh">{{ icon("refresh", 14) }}</button>
+        </div>
+        <div class="sugg-list" x-show="sugg.open">
+          <template x-for="it in sugg.items" :key="it.key">
+            <div class="lib-row" draggable="true" @dragstart="suggDrag(it, $event)">
+              <img :src="it.thumb ? PL.thumbUrl(user, it.thumb, 72) : ''" x-show="it.thumb" loading="lazy" alt="">
+              <div class="ph" x-show="!it.thumb"></div>
+              <div style="min-width:0;flex:1"><div class="t" x-text="it.title"></div><div class="s" x-text="it.sub"></div></div>
+              <span class="faint" style="font-size:12px" x-text="PM.fmtDuration(it.duration)"></span>
+              <button class="btn sm" @click="addSugg(it)" title="Add to this playlist">{{ icon("plus", 14) }}</button>
+            </div>
+          </template>
+        </div>
+      </div>
+      <div class="ed-foot">
+        <span x-text="count + (count===1 ? ' item' : ' items')"></span>
+        <span x-text="PM.fmtLong(totalMs)"></span>
+        <span x-show="filtered !== null" x-text="filtered + ' shown'"></span>
+        <span x-show="selCount" x-text="selCount + ' selected'"></span>
+        <span class="spacer grow"></span>
+        <span class="faint" x-show="editable || draft">Drag rows to reorder · Delete removes · Ctrl+Z undoes · Ctrl+S saves</span>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- details -->
+<div class="modal-back" x-show="modal==='details'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null">
+    <header><h2 style="margin:0">Playlist details</h2></header>
+    <div class="body">
+      <label class="field"><span>Name</span><input class="input" x-model="details.title" @keydown.enter="saveDetails()"></label>
+      <label class="field" x-show="!draft"><span>Description</span><textarea class="input" rows="3" x-model="details.summary"></textarea></label>
+      <label class="field" x-show="!draft"><span>Cover image (JPG or PNG)</span><input type="file" accept="image/jpeg,image/png,image/webp" @change="uploadCover($event)"></label>
+    </div>
+    <footer><button class="btn" @click="modal=null">Cancel</button><button class="btn primary" @click="saveDetails()">Save</button></footer>
+  </div>
+</div>
+
+<!-- duplicates -->
+<div class="modal-back" x-show="modal==='dupes'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal wide" @click.outside="modal=null">
+    <header><h2 style="margin:0" x-text="dupes.length ? `Possible duplicates (${dupes.length})` : 'No duplicates found'"></h2></header>
+    <div class="body">
+      <p class="muted" style="margin-top:0" x-show="dupes.length">Same song or video from different files (a single and an album track, a remaster, a second copy…). Pick the one to keep in each group.</p>
+      <p class="muted" style="margin-top:0" x-show="!dupes.length">Nothing in this playlist looks like a duplicate.</p>
+      <div class="row" style="margin-bottom:10px" x-show="dupes.length">
+        <button class="btn sm" @click="keepAll('first')">Keep the first of each</button>
+        <button class="btn sm" @click="keepAll('best')">Keep the best quality of each</button>
+      </div>
+      <template x-for="(g, n) in dupes" :key="n">
+        <div class="card" style="padding:10px 12px;margin-bottom:8px">
+          <template x-for="it in g" :key="it._id">
+            <label class="row" style="padding:4px 0;cursor:pointer">
+              <input type="radio" :name="'dg'+n" :value="it._id" x-model="dupeChoice[n]">
+              <span class="faint mono" style="width:44px;text-align:right" x-text="'#' + it.pos"></span>
+              <span class="grow" x-text="[it.title, it.artist || it.show, it.album].filter(Boolean).join(' · ')"></span>
+              <span class="faint" x-text="PM.fmtDuration(it.duration)"></span>
+              <span class="pill" x-show="it.bitrate" x-text="it.bitrate + ' kbps'"></span>
+            </label>
+          </template>
+        </div>
+      </template>
+    </div>
+    <footer><button class="btn" @click="modal=null">Close</button>
+      <button class="btn primary" x-show="dupes.length" @click="applyDupes()" x-text="`Remove ${dupeRemovals()} duplicates`"></button></footer>
+  </div>
+</div>
+
+<!-- pick another playlist: open / add to / move to -->
+<div class="modal-back" x-show="modal==='picker'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null">
+    <header><h2 style="margin:0" x-text="{open: 'Open a playlist', add: `Add ${picker.keys.length} ${picker.keys.length===1 ? 'item' : 'items'} to…`, move: `Move ${picker.keys.length} ${picker.keys.length===1 ? 'item' : 'items'} to…`}[picker.mode]"></h2></header>
+    <div class="body">
+      <div class="search" style="margin-bottom:10px">{{ icon("search", 16) }}<input class="input" x-model="picker.q" placeholder="Find a playlist" x-effect="modal==='picker' && $nextTick(() => $el.focus())"></div>
+      <div style="max-height:52vh;overflow:auto">
+        <template x-for="p in pickerShown()" :key="p.key">
+          <button class="pick-row" @click="pick(p)">
+            <span x-html="PL.typeIcon(p)" class="faint" style="display:flex"></span>
+            <span class="grow" x-text="p.title"></span>
+            <span class="faint" style="font-size:12.5px" x-text="p.count + (p.count===1 ? ' item' : ' items')"></span>
+          </button>
+        </template>
+        <p class="faint" x-show="!pickerShown().length" x-text="picker.mode==='open' ? 'No other playlists.' : 'No other playlists of this kind.'"></p>
+      </div>
+    </div>
+    <footer><button class="btn" @click="modal=null">Cancel</button></footer>
+  </div>
+</div>
+
+<!-- share -->
+<div class="modal-back" x-show="modal==='share'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null">
+    <header><h2 style="margin:0">Copy "<span x-text="pl && pl.title"></span>" to…</h2></header>
+    <div class="body">
+      <p class="muted" style="margin-top:0">Each person you tick gets their own copy in their playlists.</p>
+      <p class="faint" style="font-size:13px" x-show="accessLoading"><span class="spinner"></span> Checking what each person can see…</p>
+      <template x-for="u in shareUsers()" :key="u.id">
+        <label class="row" style="padding:5px 0" :style="canShare(u) ? 'cursor:pointer' : 'opacity:.55'">
+          <input type="checkbox" :value="u.id" x-model="shareTo" :disabled="!canShare(u)">
+          <img class="avatar" :src="u.thumb || ''" alt="" style="width:24px;height:24px">
+          <div class="grow" style="min-width:0"><div x-text="(u.id==='owner' ? 'Me' : u.title) + (u.id===user ? ' (a second copy here)' : '')"></div>
+            <div class="faint" style="font-size:12px" x-text="accessLine(u)"></div></div>
+          <span class="pill" x-show="u.id!=='owner'" x-text="u.kind==='home' ? 'Home' : 'Friend'"></span>
+          <span class="pill ok" x-show="links.some(l => l.dst_user===u.id && l.status!=='removed')">has a copy</span>
+        </label>
+      </template>
+      <p class="faint" style="font-size:12.5px" x-show="!accessLoading && shareUsers().some(u => !canShare(u))">Greyed-out people don't have access to the library these items are in. Share that library with them in Plex (plex.tv → Settings → Manage Library Access), then reopen this window.</p>
+      <label class="row" style="margin-top:12px" x-show="!pl?.smart"><input type="checkbox" x-model="shareLinked"> Keep the copies updated when this one changes</label>
+      <p class="faint" style="font-size:13px" x-show="pl?.smart">A smart playlist is copied as its rules, so each copy keeps itself current.</p>
+
+      <template x-if="links.length">
+        <div style="margin-top:16px">
+          <div class="muted" style="font-size:13px;margin-bottom:6px">Copies kept updated from this one</div>
+          <template x-for="l in links" :key="l.id">
+            <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
+              <div class="grow"><div x-text="l.dst_user==='owner' ? 'Me' : l.dst_title"></div>
+                <div class="faint" style="font-size:12px" x-text="l.message || (l.last_synced ? 'Updated ' + new Date(l.last_synced*1000).toLocaleString() : '')"></div></div>
+              <span class="pill" :class="{ok: l.status==='ok', bad: l.status==='error', warn: l.status==='removed'}" x-text="{ok: 'up to date', error: 'problem', removed: 'deleted'}[l.status] || l.status"></span>
+              <button class="btn sm" @click="linkSync(l)" x-show="l.status!=='removed'" title="Update now">{{ icon("refresh", 14) }}</button>
+              <button class="btn sm ghost" @click="linkRemove(l, false)" title="Stop updating it (the copy stays)">Stop</button>
+              <button class="btn sm ghost danger" @click="linkRemove(l, true)" x-show="l.status!=='removed'" title="Stop updating it and delete the copy">{{ icon("trash", 14) }}</button>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+    <footer><button class="btn" @click="modal=null">Close</button>
+      <button class="btn primary" :disabled="!shareTo.length || saving" @click="doShare()" x-text="shareTo.length > 1 ? `Make ${shareTo.length} copies` : 'Make a copy'"></button></footer>
+  </div>
+</div>
+
+<!-- export -->
+<div class="modal-back" x-show="modal==='export'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null" x-data="{fmt: 'm3u8', paths: 'plex', find: '', replace: ''}">
+    <header><h2 style="margin:0">Export</h2></header>
+    <div class="body">
+      <div class="chips" style="margin-bottom:14px">
+        <button class="chip" :class="{on: fmt==='m3u8'}" @click="fmt='m3u8'">m3u8 (music players)</button>
+        <button class="chip" :class="{on: fmt==='csv'}" @click="fmt='csv'">CSV (spreadsheets)</button>
+        <button class="chip" :class="{on: fmt==='json'}" @click="fmt='json'">StaticFree file (backup)</button>
+      </div>
+      <template x-if="fmt==='m3u8'">
+        <div>
+          <div class="muted" style="font-size:13px;margin-bottom:6px">File paths in the playlist</div>
+          <label class="row" style="margin-bottom:6px"><input type="radio" value="plex" x-model="paths"> As Plex sees them</label>
+          <label class="row" style="margin-bottom:6px"><input type="radio" value="relative" x-model="paths"> Relative to the library folder</label>
+          <label class="row" style="margin-bottom:6px"><input type="radio" value="replace" x-model="paths"> Swap the start of each path (e.g. for MediaMonkey or MusicBee on another PC)</label>
+          <div class="row" x-show="paths==='replace'" style="margin-left:24px">
+            <input class="input grow mono" x-model="find" placeholder="D:\Media\Music">
+            <span class="faint">→</span>
+            <input class="input grow mono" x-model="replace" placeholder="M:\Music">
+          </div>
+        </div>
+      </template>
+      <p class="faint" style="font-size:13px" x-show="fmt==='csv'">One row per item with title, artist, album, show, season, episode, year, length, file and IMDb/TMDB/TVDB ids.</p>
+      <p class="faint" style="font-size:13px" x-show="fmt==='json'">Everything needed to rebuild this playlist later, on this server or another one, with Import.</p>
+      <p class="faint" style="font-size:13px" x-show="dirty">Exports the saved version. Save first to include your changes.</p>
+    </div>
+    <footer><button class="btn" @click="modal=null">Cancel</button>
+      <a class="btn primary" @click="modal=null"
+         :href="`/playlists/api/pl/${key}/export?user=${encodeURIComponent(user)}&format=${fmt}&paths=${paths}&find=${encodeURIComponent(find)}&replace=${encodeURIComponent(replace)}`">{{ icon("download", 14) }} Download</a></footer>
+  </div>
+</div>
+
+<!-- split -->
+<div class="modal-back" x-show="modal==='split'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null">
+    <header><h2 style="margin:0">Split into parts</h2></header>
+    <div class="body">
+      <p class="muted" style="margin-top:0">Makes new playlists named "<span x-text="pl && pl.title"></span> (1 of N)" and so on. This playlist stays as it is.
+        Handy when an app only downloads part of a long playlist for offline listening.</p>
+      <label class="row" style="margin-bottom:10px"><input type="radio" value="hours" x-model="splitMode"> Parts of at most
+        <input class="input" type="number" min="1" style="width:80px" x-model.number="splitHours" @focus="splitMode='hours'"> hours</label>
+      <label class="row"><input type="radio" value="count" x-model="splitMode"> Parts of at most
+        <input class="input" type="number" min="1" style="width:80px" x-model.number="splitCount" @focus="splitMode='count'"> items</label>
+    </div>
+    <footer><button class="btn" @click="modal=null">Cancel</button><button class="btn primary" @click="doSplit()">Split</button></footer>
+  </div>
+</div>
+
+<!-- history -->
+<div class="modal-back" x-show="modal==='history'" x-transition.opacity @keydown.escape.window="modal=null">
+  <div class="modal" @click.outside="modal=null">
+    <header><h2 style="margin:0">History</h2></header>
+    <div class="body">
+      <p class="muted" style="margin-top:0">A copy is saved before every change made with StaticFree. Put any of them back.</p>
+      <template x-for="h in history" :key="h.id">
+        <div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)">
+          <div class="grow"><div x-text="new Date(h.created_at*1000).toLocaleString()"></div>
+            <div class="faint" style="font-size:12.5px" x-text="h.reason + ' · ' + h.n + ' items'"></div></div>
+          <button class="btn sm" @click="restore(h.id)">Restore</button>
+        </div>
+      </template>
+      <p class="faint" x-show="!history.length">No saved versions yet. They appear after your first change.</p>
+    </div>
+    <footer><button class="btn" @click="modal=null">Close</button></footer>
+  </div>
+</div>
+</div>
+{% endblock %}

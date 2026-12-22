@@ -1,0 +1,37 @@
+# Local data. A source run keeps its data outside the repo, but a
+# docker compose run in the checkout writes ./config here.
+/config/
+/playlists/
+staticfree.db*
+.env
+.env.*
+*.env
+
+# Host-specific deployment overrides
+docker-compose.override.yml
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Planning and scratch notes, kept out of the published repo
+notes/
+scratch/
+spikes/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

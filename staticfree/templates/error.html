@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Error · {{ app_name }}{% endblock %}
+{% block main %}
+<div class="content"><div class="center-card card">
+  <h1>{{ code }}</h1><p class="muted">{{ message }}</p><a class="btn" href="/">Back to start</a>
+</div></div>
+{% endblock %}
+{% block bare %}
+<div class="center-card card">
+  <h1>{{ code }}</h1><p class="muted">{{ message }}</p><a class="btn" href="/">Back to start</a>
+</div>
+{% endblock %}
