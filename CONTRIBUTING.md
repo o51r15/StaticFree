@@ -9,7 +9,13 @@ server, so if you see something the app gets wrong, I'd rather know than not.
 Check [Troubleshooting](https://github.com/o51r15/StaticFree/wiki/Troubleshooting)
 first; it covers the common cases.
 
-Then include:
+The quickest way to report a bug is **Help → Report a problem** inside
+StaticFree. It gathers the version, the Plex server's state, recent jobs and
+errors, and the log, removes every token and key, shows you the summary, and
+opens an issue here with that summary when you press Send. The full report is
+kept privately under a report ID.
+
+Otherwise, open an issue and include:
 
 - the StaticFree version (`http://your-server:8711/health` shows it) and
   whether you run the Docker image, the Windows exe or source

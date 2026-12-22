@@ -37,6 +37,7 @@
       <div class="sep"></div>
       <a href="{{ url_for('core.activity') }}" class="{{ 'active' if request.endpoint == 'core.activity' }}">{{ icon("activity", 22) }}Activity</a>
       <a href="{{ url_for('core.settings') }}" class="{{ 'active' if request.endpoint in ('core.settings','core.setup') }}">{{ icon("settings", 22) }}Settings</a>
+      <a href="{{ url_for('core.help_page') }}" class="{{ 'active' if request.endpoint == 'core.help_page' }}">{{ icon("help", 22) }}Help</a>
       {% endif %}
     </nav>
     <div class="sidebar-foot faint">v{{ version }}</div>
@@ -49,6 +50,7 @@
     {% if account.is_admin %}
     <a href="{{ url_for('core.activity') }}" class="{{ 'active' if request.endpoint == 'core.activity' }}">{{ icon("activity", 22) }}<span>Activity</span></a>
     <a href="{{ url_for('core.settings') }}" class="{{ 'active' if request.endpoint in ('core.settings','core.setup') }}">{{ icon("settings", 22) }}<span>Settings</span></a>
+    <a href="{{ url_for('core.help_page') }}" class="{{ 'active' if request.endpoint == 'core.help_page' }}">{{ icon("help", 22) }}<span>Help</span></a>
     {% endif %}
   </nav>
 </div>

@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Help · {{ app_name }}{% endblock %}
+{% block main %}
+<div class="topbar"><h1>Help</h1></div>
+<div class="content" x-data="helpPage()" x-cloak style="display:grid;gap:16px;max-width:860px">
+  <section class="card">
+    <h2>Guides</h2>
+    <p class="muted" style="margin-top:0">The wiki covers every page of {{ app_name }}.</p>
+    <div class="row" style="flex-wrap:wrap;gap:8px">
+      <a class="btn" href="https://github.com/o51r15/StaticFree/wiki/Troubleshooting" target="_blank" rel="noopener">{{ icon("external", 15) }} Troubleshooting</a>
+      <a class="btn" href="https://github.com/o51r15/StaticFree/wiki/FAQ" target="_blank" rel="noopener">{{ icon("external", 15) }} FAQ</a>
+      <a class="btn" href="https://github.com/o51r15/StaticFree/wiki" target="_blank" rel="noopener">{{ icon("external", 15) }} All guides</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Report a problem</h2>
+    <p class="muted" style="margin-top:0">Sends one report with what's needed to look into it: the summary below, the activity
+      log, background jobs, settings and the log file. You see the summary before anything is sent.
+      Plex tokens, PINs and keys are never included.</p>
+    <label class="field"><span>What went wrong?</span>
+      <textarea class="input" rows="7" style="height:auto;min-height:140px;padding:8px 10px;resize:vertical" x-model="what" x-ref="what"
+        @input="needWhat = false" placeholder="What you were doing, what you expected, what happened instead"></textarea></label>
+    <label class="field"><span>Roughly when?</span>
+      <input class="input" x-model="when" placeholder="e.g. this morning around 9, or since yesterday"></label>
+    <label class="field"><span>Which playlist? <span class="faint">(if it's about one; helps a lot)</span></span>
+      <input class="input" x-model="playlist" placeholder="e.g. Road Trip, or part of its name"></label>
+    <label class="row" style="align-items:flex-start;flex-wrap:nowrap;font-size:14px"><input type="checkbox" x-model="hide">
+      <span>Hide playlist titles and file paths <span class="faint">(replaced by placeholders; the structure stays)</span></span></label>
+    <div class="row" style="margin-top:14px;flex-wrap:wrap">
+      <button class="btn primary" @click="build()" :disabled="busy">Put the report together</button>
+      <span class="muted" x-show="busy" x-text="msg"></span>
+      <span style="color:var(--warn)" x-show="!busy && needWhat">Say what went wrong first: a sentence or two is enough.</span>
+    </div>
+
+    <template x-if="draft"><div style="margin-top:16px">
+      <p><b>Ready.</b> <span class="muted" x-text="'About ' + Math.max(1, Math.round(draft.bytes / 1024)) + ' KB. The summary below goes first; the rest is logs and details.'"></span></p>
+      <pre class="mono" style="white-space:pre-wrap;max-height:280px;overflow:auto;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px;font-size:12.5px;margin:0" x-text="draft.summary"></pre>
+      <div class="row" style="margin-top:12px;flex-wrap:wrap">
+        <button class="btn primary" @click="send()" :disabled="busy">Send it</button>
+        <a class="btn" href="/api/report/download">{{ icon("download", 15) }} Download instead</a>
+      </div>
+      <p class="faint" style="font-size:13px">Sending files the full report privately with the maintainer under a report ID.
+        Only the summary above appears in a public issue on GitHub. Install ID <span class="mono">{{ install_id }}</span>
+        (random; it only links your reports together).</p>
+    </div></template>
+
+    <template x-if="done"><div class="notice" style="margin-top:16px">
+      <span><b x-text="'Sent as report ' + done.report_id + '.'"></b> The report server confirmed it arrived intact. Quote that ID if you follow up.
+      <template x-if="done.issue_url"><a :href="done.issue_url" target="_blank" rel="noopener">See the issue</a></template></span>
+    </div></template>
+  </section>
+
+  {% if sent %}
+  <section class="card">
+    <h2>Reports you've sent</h2>
+    {% for r in sent %}
+    <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
+      <span class="mono">{{ r.report_id }}</span>
+      <span class="grow">{{ r.what }}</span>
+      {% if r.issue_url %}<a href="{{ r.issue_url }}" target="_blank" rel="noopener">Issue</a>{% endif %}
+      <span class="faint" data-ts="{{ r.at }}"></span>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+<script>
+document.querySelectorAll("[data-ts]").forEach(el => el.textContent = new Date(parseFloat(el.dataset.ts) * 1000).toLocaleString());
+function helpPage() {
+  return {
+    what: "", when: "", playlist: "", hide: false, busy: false, msg: "", draft: null, done: null, needWhat: false,
+    async build() {
+      this.needWhat = !this.what.trim();
+      if (this.needWhat) { this.$refs.what.focus(); return; }
+      this.busy = true; this.done = null; this.draft = null; this.msg = "Putting it together…";
+      try {
+        const { job } = await PM.post("/api/report/build", { what: this.what, when: this.when, playlist: this.playlist, hide: this.hide });
+        this.draft = (await PM.waitJob(job, (j) => { this.msg = j.message || "Working…"; })).result;
+      } catch (e) { PM.error(e); } finally { this.busy = false; }
+    },
+    async send() {
+      this.busy = true; this.msg = "Sending…";
+      try { this.done = await PM.post("/api/report/send", {}); this.draft = null; this.what = ""; this.when = ""; this.playlist = ""; }
+      catch (e) { PM.error(e); } finally { this.busy = false; }
+    },
+  };
+}
+</script>
+{% endblock %}

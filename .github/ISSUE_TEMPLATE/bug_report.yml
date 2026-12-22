@@ -5,7 +5,10 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before filing: check the **Activity** page (admin) for an entry about it,
+        Easiest: **Help → Report a problem** inside StaticFree sends the version, recent
+        errors and the log (tokens removed) and opens an issue for you.
+
+        Filing by hand instead? Check the **Activity** page (admin) for an entry about it,
         and [Troubleshooting](https://github.com/o51r15/StaticFree/wiki/Troubleshooting).
 
         **Do not paste your Plex token or your `staticfree.db` anywhere in this issue.**

@@ -36,8 +36,14 @@ very detailed, so check one before posting it anywhere.
 
 To your Plex server, to plex.tv (sign-in, the server list, and the tokens of
 the users on your server), and to another Plex server you own only when you
-import from one. Nothing else: no analytics, no update checks, no outside
-services.
+import from one. No analytics and no update checks.
+
+The one exception is a problem report, and only when the admin presses **Send**
+on the Help page: the report (shown before sending) goes to
+`report.sickbot.org`, is filed privately with the maintainer under a report ID,
+and its summary is posted as an issue on this repository. Plex tokens, PINs, the
+webhook key and the app's secret key are removed from it by value, and titles
+and file paths can be hidden. **Download instead** keeps it on your computer.
 
 ## The webhook
 

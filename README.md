@@ -26,6 +26,8 @@ As the server owner you can work on anyone's playlists, copy a playlist to other
 
 In the background, StaticFree can keep playlists in step with a folder of m3u files, take watched items out of a playlist so play always starts at the next one, and put songs and episodes back after Sonarr, Radarr or Lidarr replace a file.
 
+When something goes wrong, **Help → Report a problem** puts together a report with tokens and keys removed, shows you its summary, and sends it only if you press Send.
+
 The full list is on the [wiki](https://github.com/o51r15/StaticFree/wiki).
 
 ## Quick start

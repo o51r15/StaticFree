@@ -232,6 +232,69 @@ def settings_access():
     return jsonify(ok=True)
 
 
+# --- help & problem reports -------------------------------------------------------
+
+def _report_file():
+    from flask import current_app
+    d = current_app.config["ENV_CONFIG"].config_dir / "reports"
+    d.mkdir(exist_ok=True)
+    return d / "last-report.zip"
+
+
+@bp.get("/help")
+def help_page():
+    _require_admin()     # a report holds server-wide details (everyone's activity)
+    from . import report
+    return render_template("help.html", install_id=report.install_id(), sent=db.get_setting("reports_sent") or [])
+
+
+@bp.post("/api/report/build")
+def report_build():
+    """Put the problem report together (a few seconds: it checks the Plex server). Shown before it's sent."""
+    _require_admin()
+    from flask import current_app
+
+    from . import report
+    d = request.get_json(silent=True) or {}
+    what, when = str(d.get("what") or "")[:4000], str(d.get("when") or "")[:200]
+    playlist, hide = str(d.get("playlist") or "")[:200], bool(d.get("hide"))
+    env, out = current_app.config["ENV_CONFIG"], _report_file()
+
+    def run(job):
+        job.progress(0, message="Putting the report together")
+        data, summary = report.build(env, what, when, hide, playlist)
+        out.write_bytes(data)
+        db.set_setting("report_draft", {"at": time.time(), "what": what, "summary": summary, "bytes": len(data)})
+        return {"summary": summary, "bytes": len(data)}
+    return jsonify(job=jobs.submit("report", "Put a problem report together", run, lock_key="report"))
+
+
+@bp.get("/api/report/download")
+def report_download():
+    _require_admin()
+    from flask import abort, send_file
+    p = _report_file()
+    if not p.is_file():
+        abort(404)
+    return send_file(p, as_attachment=True, download_name=f"staticfree-report-{time.strftime('%Y%m%d-%H%M')}.zip")
+
+
+@bp.post("/api/report/send")
+def report_send():
+    _require_admin()
+    from . import report
+    draft = db.get_setting("report_draft") or {}
+    p = _report_file()
+    if not draft or not p.is_file() or time.time() - float(draft.get("at") or 0) > 3600:
+        return jsonify(error="Put the report together first."), 400
+    try:
+        out = report.send(p.read_bytes(), draft["summary"], draft.get("what") or "")
+    except report.ReportError as e:
+        return jsonify(error=e.user_message), 502
+    db.set_setting("report_draft", None)
+    return jsonify(out)
+
+
 @bp.get("/activity")
 def activity():
     _require_admin()     # the log mentions everyone's playlists
