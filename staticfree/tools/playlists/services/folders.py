@@ -44,7 +44,8 @@ def set_root(path: str) -> str:
 
 
 def default_root_hint() -> str:
-    return "/playlists" if Path("/.dockerenv").exists() else str(Path.home() / "Music" / "Playlists")
+    in_docker = bool(os.environ.get("STATICFREE_DOCKER")) or Path("/.dockerenv").exists()
+    return "/playlists" if in_docker else str(Path.home() / "Music" / "Playlists")
 
 
 def safe_path(name: str) -> Path:
@@ -53,6 +54,10 @@ def safe_path(name: str) -> Path:
         raise PlaylistError("Choose the playlist folder first.")
     if not name or "\x00" in name:
         raise PlaylistError("Bad file name.")
+    # Names come from list_files(), which always uses "/". A backslash is a separator on Windows but an
+    # ordinary character on Linux, so refuse it everywhere and treat a name the same on every OS.
+    if "\\" in name:
+        raise PlaylistError("Only .m3u and .m3u8 files in the playlist folder can be used.")
     p = (base / name).resolve()
     if not p.is_relative_to(base.resolve()) or p.suffix.lower() not in EXTS:
         raise PlaylistError("Only .m3u and .m3u8 files in the playlist folder can be used.")
