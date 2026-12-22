@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 # STATICFREE_DOCKER makes the app listen on every interface and keep its data in /config.
 # The SF_* settings are deliberately not set here: a value baked into the image would
