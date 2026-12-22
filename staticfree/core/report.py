@@ -178,9 +178,8 @@ def _plex() -> dict:
         return {"state": "not set up"}
     try:
         t0 = time.time()
-        srv = plex.user_server(plex.OWNER)
-        srv.reload()
-        return {"state": "ok", "version": srv.version, "platform": srv.platform,
+        root = plex.user_server(plex.OWNER).query("/").attrib
+        return {"state": "ok", "version": root.get("version"), "platform": root.get("platform"),
                 "answered_in_ms": int((time.time() - t0) * 1000), "secure": plex.server_config().url.startswith("https")}
     except Exception as e:  # noqa: BLE001
         return {"state": "not reachable", "detail": f"{type(e).__name__}: {e}"}
@@ -262,7 +261,9 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[by
              f"{time.strftime('%Y-%m-%d %H:%M %Z')}", "",
              "What went wrong (in the person's words):", (what or "(not filled in)").strip(), "",
              f"Roughly when: {when.strip() or '(not said)'}",
-             f"Playlist: {playlist.strip() or '(not named)'}", "",
+             # the summary becomes a public issue: with "hide" on, the name the admin typed is hidden too
+             "Playlist: " + ((hider.name(playlist.strip(), "title") if hider else playlist.strip())
+                             if playlist.strip() else "(not named)"), "",
              "At a glance:"]
     if plex_state.get("state") == "ok":
         lines.append(f"- Plex Media Server: answering, version {plex_state.get('version')} on "

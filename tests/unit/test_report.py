@@ -58,8 +58,9 @@ def test_summary_first_and_no_secrets_anywhere(env):
 
 
 def test_hide_titles_and_paths(env):
-    data, summary = report.build(env, "Folder sync is wrong", "", hide=True)
+    data, summary = report.build(env, "Folder sync is wrong", "", hide=True, playlist="Road Trip Mix")
     text = _all_text(data)
+    assert "Playlist: title-" in summary                    # the name typed in is hidden in the public summary
     assert "Road Trip Mix" not in text and "Waterloo" not in text and "ABBA" not in text
     assert "Media" not in text.replace("Media Server", "")      # D:\Media\... folders are placeholders
     assert "title-" in text and "folder-" in text
