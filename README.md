@@ -77,7 +77,9 @@ A Plex Media Server you own, and Docker (x86-64 or ARM64), Windows 10 or 11, or 
 
 ## Related projects
 
-[TheTVDB-Provider](https://github.com/o51r15/TheTVDB-Provider) and [TVmaze-Provider](https://github.com/o51r15/TVmaze-Provider) are Plex metadata providers for TheTVDB and TVmaze.
+[TheTVDB-Provider](https://github.com/o51r15/TheTVDB-Provider) and [TVmaze-Provider](https://github.com/o51r15/TVmaze-Provider) are Plex metadata providers for TheTVDB and TVmaze. [Backup Trigger for Plex](https://github.com/o51r15/Backup-Trigger-for-Plex) backs up your Plex database on your own schedule. On Unraid, StaticFree installs from the Apps tab through [unraid-templates](https://github.com/o51r15/unraid-templates).
+
+More tools for Plex, Sonarr, Radarr and home servers are on [projects.sickbot.org](https://projects.sickbot.org/).
 
 ## Contributing
 
