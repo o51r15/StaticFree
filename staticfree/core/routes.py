@@ -287,8 +287,9 @@ def report_send():
     p = _report_file()
     if not draft or not p.is_file() or time.time() - float(draft.get("at") or 0) > 3600:
         return jsonify(error="Put the report together first."), 400
+    issue = bool((request.get_json(silent=True) or {}).get("issue", True))
     try:
-        out = report.send(p.read_bytes(), draft["summary"], draft.get("what") or "")
+        out = report.send(p.read_bytes(), draft["summary"], draft.get("what") or "", issue=issue)
     except report.ReportError as e:
         return jsonify(error=e.user_message), 502
     db.set_setting("report_draft", None)

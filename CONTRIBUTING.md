@@ -11,9 +11,9 @@ first; it covers the common cases.
 
 The quickest way to report a bug is **Help → Report a problem** inside
 StaticFree. It gathers the version, the Plex server's state, recent jobs and
-errors, and the log, removes every token and key, shows you the summary, and
-opens an issue here with that summary when you press Send. The full report is
-kept privately under a report ID.
+errors, and the log, removes every token and key, and shows you the summary.
+When you press Send, the full report is kept privately under a report ID, and
+an issue is opened here with the summary, unless you untick that box.
 
 Otherwise, open an issue and include:
 

@@ -36,13 +36,15 @@
     <template x-if="draft"><div style="margin-top:16px">
       <p><b>Ready.</b> <span class="muted" x-text="'About ' + Math.max(1, Math.round(draft.bytes / 1024)) + ' KB. The summary below goes first; the rest is logs and details.'"></span></p>
       <pre class="mono" style="white-space:pre-wrap;max-height:280px;overflow:auto;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px;font-size:12.5px;margin:0" x-text="draft.summary"></pre>
+      <label class="row" style="align-items:flex-start;flex-wrap:nowrap;font-size:14px;margin-top:12px"><input type="checkbox" x-model="issue">
+        <span>Open a public GitHub issue with the summary above <span class="faint">(so you can follow it; the rest of the report stays private either way)</span></span></label>
       <div class="row" style="margin-top:12px;flex-wrap:wrap">
         <button class="btn primary" @click="send()" :disabled="busy">Send it</button>
         <a class="btn" href="/api/report/download">{{ icon("download", 15) }} Download instead</a>
       </div>
       <p class="faint" style="font-size:13px">Sending files the full report privately with the maintainer under a report ID.
-        Only the summary above appears in a public issue on GitHub. Install ID <span class="mono">{{ install_id }}</span>
-        (random; it only links your reports together).</p>
+        <span x-text="issue ? 'Only the summary above appears in the public issue on GitHub.' : 'Nothing is posted publicly.'"></span>
+        Install ID <span class="mono">{{ install_id }}</span> (random; it only links your reports together).</p>
     </div></template>
 
     <template x-if="done"><div class="notice" style="margin-top:16px">
@@ -69,7 +71,7 @@
 document.querySelectorAll("[data-ts]").forEach(el => el.textContent = new Date(parseFloat(el.dataset.ts) * 1000).toLocaleString());
 function helpPage() {
   return {
-    what: "", when: "", playlist: "", hide: false, busy: false, msg: "", draft: null, done: null, needWhat: false,
+    what: "", when: "", playlist: "", hide: false, issue: true, busy: false, msg: "", draft: null, done: null, needWhat: false,
     async build() {
       this.needWhat = !this.what.trim();
       if (this.needWhat) { this.$refs.what.focus(); return; }
@@ -81,7 +83,7 @@ function helpPage() {
     },
     async send() {
       this.busy = true; this.msg = "Sending…";
-      try { this.done = await PM.post("/api/report/send", {}); this.draft = null; this.what = ""; this.when = ""; this.playlist = ""; }
+      try { this.done = await PM.post("/api/report/send", { issue: this.issue }); this.draft = null; this.what = ""; this.when = ""; this.playlist = ""; }
       catch (e) { PM.error(e); } finally { this.busy = false; }
     },
   };

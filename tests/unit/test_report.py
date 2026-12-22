@@ -109,7 +109,10 @@ def test_send_counts_only_a_confirmed_copy(tmp_db):
     url, kw = good.sent
     assert url.endswith("/v1/report/staticfree") and kw["data"]["title"] == "It broke"
     assert kw["data"]["install_id"].startswith("I-") and kw["data"]["sha256"] == hashlib.sha256(data).hexdigest()
+    assert kw["data"]["issue"] == "1"                        # a public issue unless the admin unticks it
     assert db.get_setting("reports_sent")[0]["report_id"] == "R-ABCD"
+    report.send(data, "summary", "Private one", issue=False, http=good)
+    assert good.sent[1]["data"]["issue"] == "0"
 
     bad = _Http(lambda kw: _Resp(200, {"report_id": "R-X", "stored": True, "sha256": "nope"}))
     with pytest.raises(report.ReportError):

@@ -332,8 +332,9 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "") -> tuple[by
 
 # --- sending ------------------------------------------------------------------------
 
-def send(data: bytes, summary: str, what: str, url: str | None = None, http=None) -> dict:
-    """Send to the relay. Returns {report_id, issue_url, ...}; raises ReportError if it can't be sent intact."""
+def send(data: bytes, summary: str, what: str, issue: bool = True, url: str | None = None, http=None) -> dict:
+    """Send to the relay. Returns {report_id, issue_url, ...}; raises ReportError if it can't be sent intact.
+    issue=False files the report privately without opening a public issue."""
     import requests
     http = http or requests
     digest = hashlib.sha256(data).hexdigest()
@@ -341,7 +342,7 @@ def send(data: bytes, summary: str, what: str, url: str | None = None, http=None
     try:
         r = http.post(url or os.environ.get("SF_REPORT_URL") or RELAY_URL, timeout=120,
                       data={"install_id": install_id(), "summary": summary, "title": title, "version": __version__,
-                            "what": (what or "").strip()[:300], "sha256": digest},
+                            "what": (what or "").strip()[:300], "sha256": digest, "issue": "1" if issue else "0"},
                       files={"file": ("report.zip", data, "application/zip")})
     except requests.RequestException as e:
         raise ReportError("Couldn't reach the report service. Download the report instead and attach it to an "
