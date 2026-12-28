@@ -49,8 +49,11 @@ def create_app(env: EnvConfig | None = None) -> Flask:
         if request.endpoint == "static" or request.endpoint is None:
             return None
         if request.method not in ("GET", "HEAD", "OPTIONS") and not request.path.startswith("/hooks/"):
+            # The token is put in the session when a page is shown. No token in the session means no page from
+            # this site sent the request (a form on another site, say), so it's refused whatever was sent.
             sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token") or ""
-            if not secrets.compare_digest(sent, session.get("csrf", "") or "-"):
+            expected = session.get("csrf") or ""
+            if not expected or not secrets.compare_digest(sent, expected):
                 abort(400, description="Your session expired. Reload the page and try again.")
         if request.endpoint in PUBLIC_ENDPOINTS or request.path.startswith("/hooks/"):
             return None

@@ -339,9 +339,11 @@ def _playlist_trace(name: str, people: list[dict]) -> dict:
     return out
 
 
-def build(env, what: str, when: str, hide: bool, playlist: str = "", client: str = "") -> tuple[bytes, str]:
+def build(env, what: str, when: str, hide: bool, playlist: str = "", client: str = "",
+          out: dict | None = None) -> tuple[bytes, str]:
     """(zip bytes, plain summary). env is the app's EnvConfig (for the log and data folders); client is the
-    browser's User-Agent, for page and phone-layout problems."""
+    browser's User-Agent, for page and phone-layout problems. out, if given, gets "what": the description as
+    the summary shows it (secrets removed, hidden with hide on), which is what send() may pass on."""
     secret_values = known_secrets()
     plex_state = _plex()
     people = _people()
@@ -431,6 +433,9 @@ def build(env, what: str, when: str, hide: bool, playlist: str = "", client: str
     summary = clean("\n".join(lines), secret_values)
     if hider:
         summary = hider.text(summary)
+    if out is not None:
+        safe_what = clean((what or "").strip(), secret_values)
+        out["what"] = hider.text(safe_what) if hider else safe_what
 
     def j(obj) -> str:
         if hider:
@@ -474,6 +479,7 @@ def send(data: bytes, summary: str, what: str, issue: bool = True, url: str | No
     import requests
     http = http or requests
     digest = hashlib.sha256(data).hexdigest()
+    what = clean(what or "", known_secrets())      # already cleaned by build(); again in case it wasn't
     title = (what or "Problem report").strip().splitlines()[0][:100] or "Problem report"
     try:
         r = http.post(url or os.environ.get("SF_REPORT_URL") or RELAY_URL, timeout=120,

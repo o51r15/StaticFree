@@ -13,6 +13,9 @@ from itertools import zip_longest
 _VERSION_WORDS = (r"remaster(ed)?|\d{4} remaster|deluxe|bonus|explicit|clean|mono|stereo|single version|"
                   r"album version|radio edit|original mix|lp version|digitally remastered")
 _PAREN = re.compile(r"[\(\[][^\)\]]*(" + _VERSION_WORDS + r")[^\)\]]*[\)\]]", re.I)
+# Longer than any real title. These patterns slow down on very long input (a run of "((((" is scanned from each
+# bracket), so norm() never gives them more than this, whatever a request sends.
+MAX_TITLE = 300
 _DASH = re.compile(r"\s+-\s+.*(" + _VERSION_WORDS + r").*$", re.I)
 _FEAT = re.compile(r"[\(\[]?\s*(feat\.?|ft\.?|featuring)\s+[^\)\]]*[\)\]]?", re.I)
 _NONWORD = re.compile(r"[^\w]+")
@@ -21,7 +24,7 @@ _NONWORD = re.compile(r"[^\w]+")
 def norm(text: str | None) -> str:
     if not text:
         return ""
-    t = unicodedata.normalize("NFKD", text)
+    t = unicodedata.normalize("NFKD", str(text)[:MAX_TITLE])
     t = "".join(c for c in t if not unicodedata.combining(c))
     t = _PAREN.sub(" ", t)
     t = _DASH.sub(" ", t)

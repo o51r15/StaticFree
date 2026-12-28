@@ -71,10 +71,13 @@ def parse_m3u(data: bytes) -> list[Entry]:
     return entries
 
 
-_SXE = re.compile(r"^(?P<show>.+?)[\s\-:_.]+s(?P<s>\d{1,3})\s*e(?P<e>\d{1,4})\b", re.I)
-_X = re.compile(r"^(?P<show>.+?)[\s\-:_.]+(?P<s>\d{1,3})x(?P<e>\d{1,4})\b", re.I)
-_NUMS = re.compile(r"^(?P<show>.+?)\s+(?P<s>\d{1,3})\s+(?P<e>\d{1,4})$")
-_MOVIE_YEAR = re.compile(r"^(?P<title>.+?)\s*[\(\[](?P<year>(19|20)\d{2})[\)\]]\s*$")
+# Each finds the episode or year marker and takes the title from what comes before it. A pattern that starts with
+# a lazy "^(.+?)" and then a repeated separator backtracks badly on long lines; these look at each position once.
+_SXE = re.compile(r"[\s\-:_.]s(?P<s>\d{1,3})\s*e(?P<e>\d{1,4})\b", re.I)       # Show S05E08
+_X = re.compile(r"[\s\-:_.](?P<s>\d{1,3})x(?P<e>\d{1,4})\b", re.I)             # Show 5x08
+_NUMS = re.compile(r"\s(?P<s>\d{1,3})\s+(?P<e>\d{1,4})$")                       # Show 5 8
+_MOVIE_YEAR = re.compile(r"[\(\[](?P<year>(19|20)\d{2})[\)\]]\s*$")             # Movie (2008)
+_SEPARATORS = " \t\r\n\f\v-:_."
 _IMDB = re.compile(r"\b(tt\d{6,9})\b")
 _TAGGED_ID = re.compile(r"\b(tmdb|tvdb)[:\-/](\d+)\b", re.I)
 
@@ -96,15 +99,23 @@ def parse_watchorder(text: str) -> list[Entry]:
             e.kind, e.ids = "id", {"imdb": m.group(1)}
         elif m := _TAGGED_ID.search(line):
             e.kind, e.ids = "id", {m.group(1).lower(): m.group(2)}
-        elif (m := _SXE.match(line)) or (m := _X.match(line)) or (m := _NUMS.match(line)):
-            e.kind, e.show = "episode", m.group("show").strip(" -:._")
-            e.season, e.episode = int(m.group("s")), int(m.group("e"))
-        elif m := _MOVIE_YEAR.match(line):
-            e.kind, e.title, e.year = "movie", m.group("title").strip(), int(m.group("year"))
+        elif ep := _episode(line):
+            e.kind, e.show, e.season, e.episode = "episode", *ep
+        elif (m := _MOVIE_YEAR.search(line)) and line[:m.start()].strip():
+            e.kind, e.title, e.year = "movie", line[:m.start()].strip(), int(m.group("year"))
         else:
             e.kind, e.title = "movie", line
         out.append(e)
     return out
+
+
+def _episode(line: str) -> tuple[str, int, int] | None:
+    """(show, season, episode) from 'Show S05E08', 'Show 5x08' or 'Show 5 8'; the show is what comes before."""
+    for rx in (_SXE, _X, _NUMS):
+        m = rx.search(line)
+        if m and m.start() > 0:
+            return line[:m.start()].rstrip(_SEPARATORS).strip(" -:._"), int(m.group("s")), int(m.group("e"))
+    return None
 
 
 _CSV_HINTS = ("title", "show", "imdb", "tmdb", "tvdb", "season", "track", "artist", "song")
@@ -154,7 +165,7 @@ def _parse_csv(text: str) -> list[Entry]:
     delim = "\t" if first.count("\t") > first.count(",") else ","
     reader = csv.DictReader(io.StringIO(text), delimiter=delim)
     for n, row in enumerate(reader, 2):
-        row = _alias({(k or "").strip().lower(): (v or "").strip() for k, v in row.items()})
+        row = _alias({(k or "").strip().lower(): _uncell((v or "").strip()) for k, v in row.items()})
         e = Entry(line=n, raw=",".join(v for v in row.values() if v)[:300])
         e.duration_ms = _duration_ms(row)
         ids = {k: row[k] for k in ("imdb", "tmdb", "tvdb") if row.get(k)}
@@ -254,16 +265,30 @@ CSV_FIELDS = ["position", "type", "title", "artist", "album", "show", "season", 
               "file", "guid", "imdb", "tmdb", "tvdb"]
 
 
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _cell(v):
+    """A spreadsheet runs a cell starting with = + - @ as a formula. A leading ' makes it plain text; the
+    importer takes it off again (see _uncell)."""
+    return "'" + v if isinstance(v, str) and v.startswith(_FORMULA_START) else v
+
+
+def _uncell(v: str) -> str:
+    return v[1:] if v.startswith("'") and v[1:].startswith(_FORMULA_START) else v
+
+
 def to_csv(items: list[dict]) -> str:
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=CSV_FIELDS, extrasaction="ignore")
     w.writeheader()
     for i, it in enumerate(items, 1):
         ids = external_ids(it)
-        w.writerow({"position": i, "type": it.get("type"), "title": it.get("title"), "artist": it.get("artist"),
-                    "album": it.get("album"), "show": it.get("show"), "season": it.get("season"),
-                    "episode": it.get("episode"), "year": it.get("year"), "duration_ms": it.get("duration"),
-                    "file": it.get("file"), "guid": it.get("guid"), **ids})
+        row = {"position": i, "type": it.get("type"), "title": it.get("title"), "artist": it.get("artist"),
+               "album": it.get("album"), "show": it.get("show"), "season": it.get("season"),
+               "episode": it.get("episode"), "year": it.get("year"), "duration_ms": it.get("duration"),
+               "file": it.get("file"), "guid": it.get("guid"), **ids}
+        w.writerow({k: _cell(v) for k, v in row.items()})
     return buf.getvalue()
 
 

@@ -114,9 +114,9 @@ function smartPage(user, key) {
     async saveRules() {
       this.busy = true;
       try {
-        const r = await PM.post(`/playlists/api/smart/${this.key}/update?user=${encodeURIComponent(this.user)}`, { spec: this.payload() });
+        const r = await PM.post(`/playlists/api/smart/${encodeURIComponent(this.key)}/update?user=${encodeURIComponent(this.user)}`, { spec: this.payload() });
         await PM.waitJob(r.job);
-        location.href = `/playlists/${this.key}?user=${encodeURIComponent(this.user)}`;
+        location.href = `/playlists/${encodeURIComponent(this.key)}?user=${encodeURIComponent(this.user)}`;
       } catch (e) { PM.error(e); this.busy = false; }
     },
   };

@@ -135,7 +135,7 @@ function editorPage(key, user, isAdmin, kind, draftTitle) {
         rowFormatter: (row) => { row.getElement().dataset.id = row.getData()._id; },
         groupBy: this.grouped ? (d) => d.show ? `${d.show} · Season ${d.season ?? "?"}` : (d.type === "movie" ? "Movies" : "Other") : false,
         groupStartOpen: false,
-        groupHeader: (value, count, data) => `${value} <span class="faint">(${count} ${count === 1 ? "item" : "items"} · ${PM.fmtLong(data.reduce((a, b) => a + (b.duration || 0), 0))})</span>`,
+        groupHeader: (value, count, data) => `${PM.esc(value)} <span class="faint">(${count} ${count === 1 ? "item" : "items"} · ${PM.fmtLong(data.reduce((a, b) => a + (b.duration || 0), 0))})</span>`,
         rowContextMenu: (e, row) => this.rowMenu(row),
       });
       TABLE.on("dataSorted", (sorters) => {

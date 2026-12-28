@@ -494,6 +494,7 @@ def api_import_match():
         if body.get("text"):
             sources.append((str(body.get("title") or "Imported list")[:200], formats.parse_watchorder(str(body["text"]))))
         elif body.get("server") and body.get("playlist"):
+            _require_admin()       # the owner's other servers, read with the owner's sign-in: like /api/servers
             title, entries = importer.remote_entries(str(body["server"]), str(body["playlist"]))
             sources.append((title, entries))
     sources = [(n, e) for n, e in sources if e]
@@ -735,6 +736,8 @@ def arr_hook(payload: dict) -> dict:
 @bp.get("/smart")
 def smart_page():
     key = request.args.get("key") or ""
+    # the page builds API paths from it: a playlist key or nothing
+    key = key if key.isascii() and key.isdecimal() else ""
     return render_template("playlists/smart.html", user=current_user(), key=key,
                            is_admin=bool(g.account["is_admin"]))
 

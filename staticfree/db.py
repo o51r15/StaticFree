@@ -5,7 +5,9 @@ while web requests read.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -149,9 +151,24 @@ MIGRATIONS: list[str] = [
 ]
 
 
+def _owner_only(path: Path) -> None:
+    """The database holds the owner's Plex token and the session key: readable by its owner only. SQLite gives
+    its -wal and -shm files the same permissions as the database. The folder is left as it is: it may be one
+    the person shares. No effect on Windows, where the folder's own permissions apply."""
+    for p in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        with contextlib.suppress(OSError):
+            if p.exists():
+                os.chmod(p, 0o600)
+
+
 def init_db(path: Path) -> None:
     global _db_path
     _db_path = path
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # made with owner-only permissions from the start, not world-readable for a moment first
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+    _owner_only(path)
     with _write_lock, session() as con:
         con.execute("PRAGMA journal_mode=WAL")
         version = con.execute("PRAGMA user_version").fetchone()[0]

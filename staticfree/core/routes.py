@@ -1,7 +1,9 @@
 """Core pages: sign in, first-run setup, settings, health, jobs API."""
 from __future__ import annotations
 
+import logging
 import secrets
+import threading
 import time
 
 from flask import Blueprint, g, jsonify, redirect, render_template, request, session, url_for
@@ -10,10 +12,14 @@ from .. import __version__, db
 from . import hooks, jobs, plex, plexauth
 
 bp = Blueprint("core", __name__)
+log = logging.getLogger("staticfree")
 
 
 def _safe_next(target: str | None) -> str:
-    if target and target.startswith("/") and not target.startswith("//") and "\\" not in target:
+    """Only a path on this site. Browsers drop tabs and newlines from a URL, so "/\t/evil.example" would become
+    "//evil.example": any control character, space or backslash is refused, as is "//"."""
+    if (target and target.startswith("/") and not target.startswith("//")
+            and not any(c <= " " or c in "\\\x7f" for c in target)):
         return target
     return url_for("core.index")
 
@@ -100,6 +106,7 @@ def _finish_login(token: str, next_url: str | None):
 # --- Plex Home profiles (managed accounts have no password, only a Home PIN) ----------
 
 _pin_fails: dict[str, list[float]] = {}
+_pin_lock = threading.Lock()
 PIN_TRIES, PIN_WINDOW = 5, 300
 
 
@@ -128,16 +135,20 @@ def home_login():
     prof = next((p for p in _home_profiles() if p["id"] == uid), None)
     if not prof:
         return jsonify(error="That profile can't use StaticFree. Ask the server owner to allow it in Settings."), 403
-    now = time.time()
-    fails = [t for t in _pin_fails.get(uid, []) if now - t < PIN_WINDOW]
-    if len(fails) >= PIN_TRIES:
-        return jsonify(error="Too many wrong PINs. Wait a few minutes and try again."), 429
     if prof["protected"] and not pin:
         return jsonify(error="Enter the PIN for this profile.", need_pin=True), 400
+    now = time.time()
+    # Count the try before asking Plex, under a lock: tries sent at the same moment can't all see the same
+    # count and get more than PIN_TRIES guesses. A right PIN takes its try off again.
+    with _pin_lock:
+        tries = [t for t in _pin_fails.get(uid, []) if now - t < PIN_WINDOW]
+        if len(tries) >= PIN_TRIES:
+            return jsonify(error="Too many wrong PINs. Wait a few minutes and try again."), 429
+        _pin_fails[uid] = tries + [now]
     if not plex.check_home_pin(uid, pin):
-        _pin_fails[uid] = fails + [now]
         return jsonify(error="That PIN isn't right."), 403
-    _pin_fails.pop(uid, None)
+    with _pin_lock:
+        _pin_fails.pop(uid, None)
     db.execute("UPDATE accounts SET title=?, thumb=?, last_login=? WHERE id=?", (prof["title"], prof["thumb"], now, int(uid)))
     db.log_activity(f"{prof['title']} signed in (Plex Home profile)", actor=prof["title"])
     session.clear()
@@ -194,8 +205,10 @@ def setup_save():
                 return jsonify(error="That server isn't on your Plex account."), 400
             url, srv = plex.pick_connection(match["connections"], match["token"])
             cfg = {"url": url, "token": match["token"], "machine_id": match["machine_id"], "name": match["name"]}
-    except Exception as e:
-        return jsonify(error=f"Couldn't connect: {e}"), 400
+    except Exception:  # noqa: BLE001 - the reason goes to the log, not to the page
+        log.warning("Couldn't connect to the Plex server", exc_info=True)
+        return jsonify(error="Couldn't connect to that server. Check the address and that Plex is running; "
+                             "the reason is in StaticFree's log."), 400
     db.set_setting("server", cfg)
     plex.reset_cache()
     db.log_activity(f"Server set to {cfg['name']} ({cfg['url']})", actor=g.account["title"])
@@ -263,9 +276,12 @@ def report_build():
 
     def run(job):
         job.progress(0, message="Putting the report together")
-        data, summary = report.build(env, what, when, hide, playlist, client)
+        shown: dict = {}
+        data, summary = report.build(env, what, when, hide, playlist, client, out=shown)
         out.write_bytes(data)
-        db.set_setting("report_draft", {"at": time.time(), "what": what, "summary": summary, "bytes": len(data)})
+        # the description as the preview shows it: the raw text is never sent
+        db.set_setting("report_draft", {"at": time.time(), "what": shown["what"], "summary": summary,
+                                        "bytes": len(data)})
         return {"summary": summary, "bytes": len(data)}
     return jsonify(job=jobs.submit("report", "Put a problem report together", run, lock_key="report"))
 

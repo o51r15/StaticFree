@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only unless a job asks for more (image: packages, release: contents).
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
